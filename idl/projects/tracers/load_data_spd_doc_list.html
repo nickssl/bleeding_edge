@@ -11,7 +11,7 @@ This page was created by the IDL library routine
 <CODE>mk_html_help2</CODE>.
 <br>
 <P>
-<STRONG>Last modified: </STRONG>Mon Dec  7 15:46:52 2026.<P>
+<STRONG>Last modified: </STRONG>Mon Dec 14 15:46:46 2026.<P>
  
 <HR>
  
@@ -20,18 +20,21 @@ This page was created by the IDL library routine
 <UL>
 <H1>projects/tracers/load_data</H1>
 <LI><A HREF="#TRACERS_GET_LOCAL_FILES">TRACERS_GET_LOCAL_FILES</A>
+<LI><A HREF="#IS_TNAME">IS_TNAME</A>
 <LI><A HREF="#CORRECT_TRACERS_TPLOT_VNAME">CORRECT_TRACERS_TPLOT_VNAME</A>
+<LI><A HREF="#GET_CORRECT_NAME">GET_CORRECT_NAME</A>
 <LI><A HREF="#TRACERS_CONSTRUCT_MISSION_OPTS">TRACERS_CONSTRUCT_MISSION_OPTS</A>
 <LI><A HREF="#TRACERS_PARSE_INPUT">TRACERS_PARSE_INPUT</A>
 <LI><A HREF="#TRACERS_PARSE_INPUTS">TRACERS_PARSE_INPUTS</A>
-<LI><A HREF="#TRACERS_RETRIEVE_AND_TPLOT_LOAD">TRACERS_RETRIEVE_AND_TPLOT_LOAD
-</A>
+<LI><A HREF="#TRACERS_MAKE_URL">TRACERS_MAKE_URL</A>
 <LI><A HREF="#TRACERS_MODIFY_ACE_TPLOT_VARIABLES">
 TRACERS_MODIFY_ACE_TPLOT_VARIABLES</A>
 <LI><A HREF="#TRACERS_MODIFY_ACI_TPLOT_VARIABLES">
 TRACERS_MODIFY_ACI_TPLOT_VARIABLES</A>
 <LI><A HREF="#TRACERS_MODIFY_EFI_TPLOT_VARIABLES">
 TRACERS_MODIFY_EFI_TPLOT_VARIABLES</A>
+<LI><A HREF="#TRACERS_MAKE_FILEPATTERNS">TRACERS_MAKE_FILEPATTERNS</A>
+<LI><A HREF="#TRACERS_RETRIEVE_AND_LOAD">TRACERS_RETRIEVE_AND_LOAD</A>
 <LI><A HREF="#TRACERS_LOAD_DATA">TRACERS_LOAD_DATA</A>
 <br>
 </UL><P>
@@ -40,47 +43,95 @@ TRACERS_MODIFY_EFI_TPLOT_VARIABLES</A>
 <H1>Routine Descriptions</H1>
 <A NAME="CORRECT_TRACERS_TPLOT_VNAME">
 <H2>CORRECT_TRACERS_TPLOT_VNAME</H2></A>
-<A HREF="#TRACERS_CONSTRUCT_MISSION_OPTS">[Next Routine]</A>
+<A HREF="#GET_CORRECT_NAME">[Next Routine]</A>
 <A HREF="#ROUTINELIST">[List of Routines]</A>
 <PRE>
  NAME: 
        correct_tracers_tplot_vname
 
  DESCRIPTION:
-       Renames tplot variables for a given probe, level, instrument, and datatype
+       Renames tplot variables for a given prefix (logical_source)
        so that the names start with substrings which uniquely identify that tplot
-       variable. The probe, level, and instrument are added to the front of a tplot 
-       variable name, if all of the strings are not present in the tplot variable 
-       name already.
+       variable.
 
- ARGUMENTS:
+ PARAMETERS:
        vnames: required, array(string)
                Tplot variable names to update.
-       probe: required, string
-               Spacecraft associated with vnames.
-       level: required, string
-               Data product level associated with vnames.
-       instrument: required, string
-               Instrument associated with vnames.
-       datatype: optional, string
-               Datatype associated with vnames. currently unused.
-       data_rate: optional, string
-               Time resolution associated with vnames. More support for 
-               data_rate option will be added in the future.
+       logical_source: required, string
+               Prefix which each renamed variable will start with.
                
  KEYWORDS:
-       None
+       skip_rename:
+               If set, does not attempt to rename tplot variable which matches
+               original name.
    
  RETURNS:
-       corrected_vnames: array, string
-               Updated tplot variable names.
+       array(string): Updated tplot variable names.
+</PRE><P>
+<STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
+<HR>
+ 
+<A NAME="GET_CORRECT_NAME">
+<H2>GET_CORRECT_NAME</H2></A>
+<A HREF="#CORRECT_TRACERS_TPLOT_VNAME">[Previous Routine]</A>
+<A HREF="#IS_TNAME">[Next Routine]</A>
+<A HREF="#ROUTINELIST">[List of Routines]</A>
+<PRE>
+ NAME:
+       get_correct_name
+ 
+ DESCRIPTION:
+       Little helper function to quickly make sure a variable name
+       has been made unique, if necessary. Replaces otherwise 
+       frequent usage of correct_tracers_tplot_vname
+ 
+ PARAMETERS:
+       vname: required, string
+               Variable name to update to corrected version, if 
+               applicable.
+       logical_source: required, string
+               Prefix which each renamed variable will start with.
+ 
+ KEYWORDS:
+       unique_tvarnames:
+               If set, updates vname to unique version, starting with logical_source
+ 
+ RETURNS:
+       string: unique version of vname if unique_tvarnames set, vname otherwise.
+       
+</PRE><P>
+<STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
+<HR>
+ 
+<A NAME="IS_TNAME">
+<H2>IS_TNAME</H2></A>
+<A HREF="#GET_CORRECT_NAME">[Previous Routine]</A>
+<A HREF="#TRACERS_CONSTRUCT_MISSION_OPTS">[Next Routine]</A>
+<A HREF="#ROUTINELIST">[List of Routines]</A>
+<PRE>
+ NAME:
+       is_tname
+       
+ DESCRIPTION:
+       Little helper function to replace common usage for 
+       checking whether or not a variable is a tplot variable.
+ 
+ PARAMETERS:
+       varname: required, string
+               Variable name to check
+ 
+ KEYWORDS:
+       None
+ 
+ RETURNS:
+       boolean, 1 if varname is a tplot variable name, 0 otherwise. 
 </PRE><P>
 <STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
 <HR>
  
 <A NAME="TRACERS_CONSTRUCT_MISSION_OPTS">
 <H2>TRACERS_CONSTRUCT_MISSION_OPTS</H2></A>
-<A HREF="#CORRECT_TRACERS_TPLOT_VNAME">[Previous Routine]</A>
+<A HREF="#IS_TNAME">[Previous Routine]</A>
 <A HREF="#TRACERS_GET_LOCAL_FILES">[Next Routine]</A>
 <A HREF="#ROUTINELIST">[List of Routines]</A>
 <PRE>
@@ -99,7 +150,8 @@ TRACERS_MODIFY_EFI_TPLOT_VARIABLES</A>
  
  RETURNS:
        mission_opts, hash structure
-               Structure containing mission options.
+               Hash structure containing level, instrument, and datatype options for 
+               each TRACERS probe
        
  USAGE:
    
@@ -165,7 +217,7 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
 <A NAME="TRACERS_LOAD_DATA">
 <H2>TRACERS_LOAD_DATA</H2></A>
 <A HREF="#TRACERS_GET_LOCAL_FILES">[Previous Routine]</A>
-<A HREF="#TRACERS_MODIFY_ACE_TPLOT_VARIABLES">[Next Routine]</A>
+<A HREF="#TRACERS_MAKE_FILEPATTERNS">[Next Routine]</A>
 <A HREF="#ROUTINELIST">[List of Routines]</A>
 <PRE>
  NAME:
@@ -188,7 +240,7 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
                Data instruments. Values of 'all' and '*' uses all instruments. If undefined, defaults to 'all'.
                Options are: 'ace','aci','efi','mag','magic', and 'msc'
        datatypes: bidirectional, string or array(string)
-               Instrument datatypes. Values of 'all' and '*' uses all datatypes for each instrument in instruments.
+               Instrument data product types. Values of 'all' and '*' uses all datatypes for each instrument in instruments.
                If undefined, defaults to 'all'.
        data_rates: bidirectional, string
                Time resolution. If undefined, defaults to ''. More support for data_rate option will be added in
@@ -223,11 +275,13 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
                Array containing loaded tplot variable names.
        cdf_filenames: bidirectional, array(string)
                Array containing retrieved/loaded CDF file paths.
+       data_filenames: bidirectional, array(string)
+               Array containing retrieved/loaded CDF and CSV file paths.
 
  KEYWORDS: 
        pred:
                Retrieves predicted state data. If undefined, uses definitive
-               state data. This keyword is potentially unused.
+               state data.
        no_download:
                Specifies that the data should be retrieved from local system, instead of from
                a remote server. If undefined, retrieves from remote server.
@@ -235,6 +289,12 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
                Specifies that the data should be downloaded, but not loaded into tplot variables.
        get_support_data:
                Loads CDF support data in addition to data variables.
+       load_eph:
+               Loads ephemeris data
+       load_roi:
+               Loads Region of Interest (ROI) data
+       load_sw:
+               Loads solar wind (SW) data
        number_records:
                Specify the number of records that you want to read. By default, this option will begin at record zero.
        tt2000:
@@ -254,6 +314,8 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
        no_time_clip: 
                Don't clip the data to the requested time range; note that if you do use this keyword you may load a 
                longer time range than requested.
+       ancillary_only:
+               If set, ignores instrument data and only retrieves and loads eph, roi, or sw data.               
        no_update: (NOT YET IMPLEMENTED) 
                Set this flag to preserve the original data. if not set and newer data is found the existing data will 
                be overwritten
@@ -268,9 +330,106 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
 <STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
 <HR>
  
+<A NAME="TRACERS_MAKE_FILEPATTERNS">
+<H2>TRACERS_MAKE_FILEPATTERNS</H2></A>
+<A HREF="#TRACERS_LOAD_DATA">[Previous Routine]</A>
+<A HREF="#TRACERS_MAKE_URL">[Next Routine]</A>
+<A HREF="#ROUTINELIST">[List of Routines]</A>
+<PRE>
+ NAME: 
+       tracers_make_filepatterns
+ 
+ DESCRIPTION:
+       Creates retrieval file name patterns, remote directory paths, local directory paths.
+       Generates the essential parameters to retrieve and load data.
+ 
+ PARAMETERS:
+       source: required, struct
+               Environment variable structure containing retrieval information.
+       mission_opts: required, struct
+               Hash structure containing level, instrument, and datatype options for
+               each TRACERS probe
+       remote_source
+               Name of remote server from which the data will be retrieved. Options are 'public','spdf', and 'teams'.
+       tr: required, array
+               Time range of data to retrieve and load.
+       probe: required, array(string)
+               Spacecraft identifiers.
+       levels: required, array(string)
+               Data product levels.
+       instruments: required, array(string)
+               Instrument identifiers.
+       datatypes: required, array(string)
+               Instrument data product identifiers.
+       cdf_version: required, string
+               Version of the data CDF file.
+       file_name_patterns: bidirectional, array(string)
+               File name patterns used for retrieval.
+       file_remote_dirs: bidirectional, array(string)
+               Remote directory paths used for retrieval.
+       file_local_dirs: bidirectional, array(string)
+               Local directory paths used for loading. 
+       logical_sources: bidirectional, array(string)
+               Unique data identifiers (usually in form of 'probe_level_instrument')
+ 
+ KEYWORDS:
+       load_eph:
+               Loads ephemeris data
+       load_roi:
+               Loads Region of Interest (ROI) data
+       load_sw:
+               Loads solar wind (SW) data
+       ancillary_only:
+               If set, ignores instrument data and only makes patterns for eph, roi, or sw data.
+       pred:
+               Retrieves predicted state data. If undefined, uses definitive
+               state data.
+</PRE><P>
+<STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
+<HR>
+ 
+<A NAME="TRACERS_MAKE_URL">
+<H2>TRACERS_MAKE_URL</H2></A>
+<A HREF="#TRACERS_MAKE_FILEPATTERNS">[Previous Routine]</A>
+<A HREF="#TRACERS_MODIFY_ACE_TPLOT_VARIABLES">[Next Routine]</A>
+<A HREF="#ROUTINELIST">[List of Routines]</A>
+<PRE>
+ NAME: 
+       tracers_make_url
+       
+ DESCRIPTION:
+       Little helper function to handle the different remote sources when constructing URLs
+ 
+ PARAMETERS:
+       remote_source: {'public','teams','spdf'}
+               Selects the style of URL to construct.
+       source: required, struct
+               Environment variable structure containing retrieval information.
+       probe: required, string
+               Spacecraft identifier.
+       level: required, string
+               Data product level.
+       instrument: required, string
+               Instrument identifier.
+       datatype: required, string
+               Instrument data product identifier.
+       dailyname: required, string
+               Date, in format of YYYYMMDD, where YYYY is the year, MM is the month, and DD is
+               the day.
+ 
+ KEYWORDS:
+       None
+       
+ RETURNS:
+       string: URL which should contain data for a given date.
+               
+</PRE><P>
+<STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
+<HR>
+ 
 <A NAME="TRACERS_MODIFY_ACE_TPLOT_VARIABLES">
 <H2>TRACERS_MODIFY_ACE_TPLOT_VARIABLES</H2></A>
-<A HREF="#TRACERS_LOAD_DATA">[Previous Routine]</A>
+<A HREF="#TRACERS_MAKE_URL">[Previous Routine]</A>
 <A HREF="#TRACERS_MODIFY_ACI_TPLOT_VARIABLES">[Next Routine]</A>
 <A HREF="#ROUTINELIST">[List of Routines]</A>
 <PRE>
@@ -281,10 +440,12 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
        Adjusts ACE instrument tplot variables after they have been loaded.
    
  PARAMETERS:
-       None
+       probes: required, array(string)
+               Spacecraft identifiers
    
  KEYWORDS:
-       None
+       unique_tvarnames:
+               If set, updates vname to unique version, starting with logical source
    
  RETURNS:
        modify_status: int
@@ -306,10 +467,12 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
        Adjusts ACI instrument tplot variables after they have been loaded.
    
  PARAMETERS:
-       None
+       probes: required, array(string)
+               Spacecraft identifiers
    
  KEYWORDS:
-       None
+       unique_tvarnames:
+               If set, updates vname to unique version, starting with logical source
    
  RETURNS:
        modify_status: int
@@ -331,10 +494,12 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
        Adjusts ACI instrument tplot variables after they have been loaded.
    
  PARAMETERS:
-       None
+       probes: required, array(string)
+               Spacecraft identifiers
 
  KEYWORDS:
-       None
+       unique_tvarnames:
+               If set, updates vname to unique version, starting with logical source
    
  RETURNS:
        modify_status: int
@@ -386,7 +551,7 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
 <A NAME="TRACERS_PARSE_INPUTS">
 <H2>TRACERS_PARSE_INPUTS</H2></A>
 <A HREF="#TRACERS_PARSE_INPUT">[Previous Routine]</A>
-<A HREF="#TRACERS_RETRIEVE_AND_TPLOT_LOAD">[Next Routine]</A>
+<A HREF="#TRACERS_RETRIEVE_AND_LOAD">[Next Routine]</A>
 <A HREF="#ROUTINELIST">[List of Routines]</A>
 <PRE>
  NAME:
@@ -425,9 +590,19 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
        login_info: optional, array(string)
                Login credentials, if l1a, l1b data will be retrieved from the 
                'teams' remote_source. Array contains two elements: username and password
-   
+       remote_data_dir: optional, string
+               Remote location to the root of where remote files are stored. If undefined, defaults to remote location
+               specified by the remote_source parameter.
  KEYWORDS:
-       None
+       no_download:
+               Specifies that the data should be retrieved from local system, instead of from
+               a remote server. If undefined, retrieves from remote server.
+       load_eph:
+               Loads ephemeris data
+       load_roi:
+               Loads Region of Interest (ROI) data
+       load_sw:
+               Loads solar wind (SW) data
    
  RETURNS:
        completion_status: int
@@ -437,42 +612,31 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
 <STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>
 <HR>
  
-<A NAME="TRACERS_RETRIEVE_AND_TPLOT_LOAD">
-<H2>TRACERS_RETRIEVE_AND_TPLOT_LOAD</H2></A>
+<A NAME="TRACERS_RETRIEVE_AND_LOAD">
+<H2>TRACERS_RETRIEVE_AND_LOAD</H2></A>
 <A HREF="#TRACERS_PARSE_INPUTS">[Previous Routine]</A>
 <A HREF="#ROUTINELIST">[List of Routines]</A>
 <PRE>
  NAME:
-       tracers_retrieve_and_tplot_load
+       tracers_retrieve_and_load
 
  DESCRIPTION:
-       Retrieve TRACERS data, by specifying logical source of data and remote server. 
-       The data CDF files are then loaded into tplot variables. The tplot variable names 
-       are corrected so that each tplot variable contains the probe, level, and instrument, 
-       in addition to any unique substrings of the original tplot variable.
-   
+       Retrieve TRACERS data using lists containing remote directories and file name
+       search patterns and load the files into tplot variables. 
+
  PARAMETERS:
-       source: required, string
+       source: required, struct
                System variable containing local and remote source paths.
-       tr: required, array
-               Time range of data to retrieve and load.  
-       probe: required, string
-               Spacecraft specification. Options are 'ts1' and 'ts2'
-       level: required, string
-               Data product level. Options are 'l1a', 'l1b', 'l2', and 'l3' 
-       instrument: required, string
-               Data instrument. 
-       datatype: required, string
-               Instrument data type.
-       cdf_version: required, string
-               Version of the data CDF file.
-       data_rate: required, string
-               Time resolution of the data.
-       remote_source: required, string
-               Remote server from which the data will be retrieved. Options are 
-               'public', 'spdf', and 'teams'.
+       file_name_patterns: bidirectional, array(string)
+               File name patterns used for retrieval.
+       file_remote_dirs: bidirectional, array(string)
+               Remote directory paths used for retrieval.
+       file_local_dirs: bidirectional, array(string)
+               Local directory paths used for loading.
+       logical_sources: bidirectional, array(string)
+               Unique data identifiers (usually in form of 'probe_level_instrument')
        login_info: optional, array(string)
-               Login credentials, if l1a, l1b data will be retrieved from the 
+               Login credentials, if l1a, l1b data will be retrieved from the
                'teams' remote_source. Array contains two elements: username and password
        varformat: optional, string
                String pattern (wildcards accepted) which specifies which CDF variables
@@ -482,25 +646,21 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
                Appends string to end of tplot variable name.
        cdf_filenames: bidirectional, array(string)
                Array containing retrieved/loaded CDF file paths.
+       data_filenames: bidirectional, array(string)
+               Array containing retrieved/loaded CDF and CSV file paths.
        versions: bidirectional, array
                Array containing retrieved and loaded versions of the CDF data.
        tplotnames: bidirectional, array
-               Array containing loaded tplot variable names. 
- KEYWORDS:  
-       pred:
-               Retrieves predicted state data. If undefined, uses definitive 
-               state data. This keyword is potentially unused.
-       no_download:
-               Specifies that the data should be retrieved from local system, instead of from
-               a remote server. If undefined, retrieves from remote server.
+               Array containing loaded tplot variable names.
+ KEYWORDS:
        download_only:
                Specifies that the data should be downloaded, but not loaded into tplot variables.
        get_support_data:
-               Loads CDF support data in addition to data variables. 
+               Loads CDF support data in addition to data variables.
        number_records:
                Record if only one record and not full cdf-file is requested
        center_measurement:
-               If set, timestamps will be shifted so that each measurement time is in the middle 
+               If set, timestamps will be shifted so that each measurement time is in the middle
                of the data interval, for consistency with other instruments
        unique_tvarnames:
                Renames tplot variables to ensure uniqueness. If not set,
@@ -511,7 +671,7 @@ $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tr
 
  RETURNS:
        retrieval_status: int
-           A number indicating if the retrieval was successful. 
+           A number indicating if the retrieval was successful.
            Should just return 0.
 </PRE><P>
 <STRONG>(See <A href="load_data/tracers_load_data.pro">projects/tracers/load_data/tracers_load_data.pro</A>)</STRONG><P>

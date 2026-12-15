@@ -1,0 +1,267 @@
+;+
+; Procedure:
+;     spd_tta15b
+;
+; Purpose:
+;     Tplot wrapper for the functional interface to the IDL Geopack
+;     implementation of the TA15B field model.
+;
+; Inputs:
+;     pos_gsm_tvar: the tplot variable storing the position in
+;         gsm coordinates
+;
+; Outputs:
+;     Stores the result of the field model calculations in tplot variables
+;
+; Keywords:
+;     *pdyn*(optional): Solar wind pressure(nanoPascals) should either be a
+;         string naming a tplot variable or an array or a single
+;         value. If a tplot input is used it will be interpolated to
+;         match the time inputs from the position var. Non-tplot array values
+;         must match the number of times in the tplot input for pos_gsm_tvar
+;
+;     *yimf*(optional): y component of the interplanetary magnetic field
+;         should either be a string naming a tplot variable or an
+;         array or a single value.  If a tplot input is used it will
+;         be interpolated to match the time inputs from the position
+;         var. Non-tplot array values must match the number of times in the
+;         tplot input for pos_gsm_tvar
+;
+;     *zimf*(optional): z component of the interplanetary magnetic field
+;         should either be a string naming a tplot variable or an
+;         array or a single value.  If a tplot input is used it will
+;         be interpolated to match the time inputs from the position
+;         var. Non-tplot array values must match the number of times in the
+;         tplot input for pos_gsm_tvar
+;
+;     xind(optional)
+;
+;     *parmod*(optional): can input the Nx10 parmod array used by the
+;         fortran Tsyganenko model instead of inputing parameters as
+;         separate arrays. If passed as a raw array it will not be
+;         modified or interpolated so be sure its has the correct
+;         number of entries. It can also be passed as a tplot variable
+;         name in which case it will be interpolated. If values are
+;         passed individually and as par, the par values will be overwritten.
+;
+;     *period*(optional): the amount of time between recalculations of
+;         geodipole tilt in seconds(default: 60)  increase this
+;         value to decrease run time
+;
+;     *get_nperiod*(optional): Return the number of periods used in the time interval
+;
+;     *newname*(optional):the name of the output variable.
+;         (default: pos_gsm_tvar+'_bts07') This option is ignored if
+;         globbing is used.
+;
+;     *error*(optional): named variable in which to return the
+;         error state of this procedure call. 1 = success, 0 = failure
+;
+;     *get_tilt*(optional):  Set this value to a tplot variable name in which the geodipole tilt for each period will be returned
+;         One sample will be returned for each period with time at the center of the period.
+;
+;     *set_tilt*(optional): Set this to a tplot variable name or an array of values containing the dipole tilt that should be used.
+;         If a tplot input is used it will be interpolated to match the time inputs from the position
+;         var. Non-tplot array values must match the number of times in the tplot input for pos_gsm_tvar
+;
+; Notes:
+;     1) set_tilt will cause add_tilt to be ignored
+;     2) Due to this routine adding IGRF to the returned field, you cannot use set_tilt = 0 and give input
+;     position values in SM coordinates; input position values are required to be in GSM coordinates due to the
+;     IGRF calculation
+;
+;     add_tilt(optional): Set this to a tplot variable name or an array of values containing the values to be added to the dipole tilt
+;     that should be used for each period. If a tplot input is used it will be interpolated to match the time inputs from the position
+;     var. Non-tplot array values must match the number of times in the tplot input for pos_gsm_tvar
+;
+;     exact_tilt_times (optional):  Set this keyword to avoid grouping similar times (default 10 minutes) and instead
+;     recalculate the dipole tilt at each input time
+;
+;     geopack_2008 (optional): Set this keyword to use the latest version (2008) of the Geopack
+;     library.
+;
+;     1. converts from normal gsm to rgsm by dividing vectors by earth's
+;     radius(6371.2 km) ie inputs should be in km
+;     6371.2 = the value used in the GEOPACK FORTRAN code for Re
+;     2. Input must be in GSM coordinates
+;     4. either the variables setting parmod or the variables
+;     setting the individual parameter arrays should be set because
+;     the defaults aren't scientifically accurate
+;     5. model parameters that are input as tplot variables they
+;     will be interpolated to match the time values on the input
+;     position
+;
+;     See Boynton 2011 for details:
+;     https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2010JA015505
+;
+;     TA15B and TA15N model description:
+;     https://geo.phys.spbu.ru/~tsyganenko/TA15_Model_description.pdf
+;
+;     The B-index calculation is implemented in spd_geopack_getb.pro
+;
+; Source:
+;     external/IDL_GEOPACK/ta15/tta15b.pro
+;
+; $LastChangedBy: nikos $
+; $LastChangedDate: 2026-12-11 17:52:53 -0800 (Fri, 11 Dec 2026) $
+; $LastChangedRevision: 35087 $
+; $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/general/spd_geopack/geopack_external/ta15/spd_tta15b.pro $
+;-
+
+pro spd_tta15b, pos_gsm_tvar, pdyn=pdyn, yimf=yimf, zimf=zimf, $
+  xind=xind, parmod=parmod, period=period, $
+  get_nperiod=get_nperiod, newname=newname, error=error, get_tilt=get_tilt, $
+  set_tilt=set_tilt, add_tilt=add_tilt, geopack_2008=geopack_2008, $
+  exact_tilt_times=exact_tilt_times
+
+  error = 0
+
+  if spd_ta15_supported() eq 0 then return
+
+  if not keyword_set(pos_gsm_tvar) then begin
+    message, /continue, 'pos_gsm_tvar must be set'
+    return
+  endif
+
+  var_names = tnames(pos_gsm_tvar)
+
+  if(var_names[0] eq '') then begin
+    message, /continue, 'No valid tplot_variables match pos_gsm_tvar'
+    return
+  endif else if(n_elements(var_names) ne 1) then begin
+    message, /continue, 'tta15b only accepts one position tplot variable as input'
+    return
+  end
+
+  var_name = var_names[0];just in case
+
+  if n_elements(parmod) gt 0 then begin
+
+    if size(parmod,/type) eq 7 then begin
+      if tnames(parmod) eq '' then message,'parmod variable not valid tplot variable'
+      tinterpol_mxn,parmod,var_name,out=dat,error=interpol_ok
+      if ~interpol_ok then return
+      par_temp = dat.y
+    endif else par_temp = parmod
+
+    if n_elements(pdyn) gt 0 then begin
+      pdyn_dat = spd_tsy_valid_param(pdyn, var_name, success=param_ok)
+      if ~param_ok then return
+    endif else begin
+      pdyn_dat = par_temp[*,0]
+    endelse
+
+    if n_elements(yimf) gt 0 then begin
+      yimf_dat = spd_tsy_valid_param(yimf, var_name, success=param_ok)
+      if ~param_ok then return
+    endif else begin
+      yimf_dat = par_temp[*,1]
+    endelse
+
+    if n_elements(zimf) gt 0 then begin
+      zimf_dat = spd_tsy_valid_param(zimf, var_name, success=param_ok)
+      if ~param_ok then return
+    endif else begin
+      zimf_dat = par_temp[*,2]
+    endelse
+
+    if n_elements(xind) gt 0 then begin
+      xind_dat = spd_tsy_valid_param(xind, var_name, success=param_ok)
+      if ~param_ok then return
+    endif else begin
+      xind_dat = par_temp[*,3]
+    endelse
+
+
+  endif else begin
+    ; the user didn't provide a parameter array (parmod), need to check
+    ; the individual parameter keywords
+    if undefined(pdyn) || undefined(yimf) || $
+      undefined(zimf) || undefined(xind) then begin
+      dprint, dlevel = 1, 'Error, missing one or more of the required model parameters'
+      return
+    endif
+    pdyn_dat = spd_tsy_valid_param(pdyn, var_name, success=param_ok)
+    if ~param_ok then return
+
+    yimf_dat = spd_tsy_valid_param(yimf, var_name, success=param_ok)
+    if ~param_ok then return
+
+    zimf_dat = spd_tsy_valid_param(zimf, var_name, success=param_ok)
+    if ~param_ok then return
+
+    xind_dat = spd_tsy_valid_param(xind, var_name, success=param_ok)
+    if ~param_ok then return
+
+
+  endelse
+
+  get_data, var_name, data = d, dlimits = dl, limits = l
+
+  ; check the variable's coordinate system
+  if spd_tsy_valid_coords(dl, geopack_2008 = geopack_2008) eq -1 then return
+
+  if n_elements(add_tilt) gt 0 then begin
+    add_tilt_dat = spd_tsy_valid_param(add_tilt, var_name, success=param_ok)
+    if ~param_ok then return
+  endif
+
+  if n_elements(set_tilt) gt 0 then begin
+    set_tilt_dat = spd_tsy_valid_param(set_tilt, var_name, success=param_ok)
+    if ~param_ok then return
+  endif
+
+  ;do the calculation, division converts position into earth radii units
+  if n_elements(set_tilt) gt 0 then begin
+    mag_array = spd_ta15b(d.x, d.y/6371.2, pdyn_dat, yimf_dat, zimf_dat, xind_dat, $
+      period=period, get_nperiod=get_nperiod, $
+      get_period_times=period_times_dat, get_tilt=tilt_dat, set_tilt=set_tilt_dat, $
+      geopack_2008=geopack_2008, exact_tilt_times=exact_tilt_times)
+  endif else if n_elements(add_tilt) gt 0 then begin
+    mag_array = spd_ta15b(d.x, d.y/6371.2, pdyn_dat, yimf_dat, zimf_dat, xind_dat, $
+      period=period, get_nperiod=get_nperiod, $
+      get_period_times=period_times_dat, get_tilt=tilt_dat, add_tilt=add_tilt_dat, $
+      geopack_2008=geopack_2008, exact_tilt_times=exact_tilt_times)
+  endif else begin
+    mag_array = spd_ta15b(d.x, d.y/6371.2, pdyn_dat, yimf_dat, zimf_dat, xind_dat, $
+      period=period, get_nperiod=get_nperiod, $
+      get_period_times=period_times_dat, get_tilt=tilt_dat, geopack_2008=geopack_2008, $
+      exact_tilt_times=exact_tilt_times)
+  endelse
+
+  if size(mag_array, /n_dim) eq 0 && mag_array[0] eq -1L then begin
+    message, /continue, 'Tsyganenko model query failed, returning'
+    return
+  endif
+
+  if is_string(get_tilt) then begin
+    store_data,get_tilt,data={x:period_times_dat,y:tilt_dat}
+  endif
+
+  ;sometimes v element is present, sometimes not
+  ;if it is around it is stored in output so information is not lost
+  str_element, d, 'v', success = s
+
+  if s eq 1 then $
+    d_out = {x:d.x, y:mag_array, v:d.v} $
+    else $
+    d_out = {x:d.x, y:mag_array}
+
+  if ~keyword_set(geopack_2008) then geopack_2008 = 0
+  pd = 'External magnetic field in nT'
+  desc = 'Geopack model: TA15b'
+  g_att = {input_var: pos_gsm_tvar, input_coord_sys: 'gsm', input_units: 'km', geopack_2008: geopack_2008}
+  data_att = {project:'SPEDAS_GEOPACK', observatory:'B Field', instrument:'TA15b', units:'nT', coord_sys:'gsm', description:pd}
+  dlg = {geopack:g_att, data_att: data_att, spec:0, log:0, colors: [2,4,6], labels: ['b_x','b_y','b_z'], ysubtitle: '[nT]', description: desc}
+
+  if keyword_set(newname) then begin
+    store_data, newname, data = d_out, dlimits = dlg
+  endif else begin
+    store_data, var_name +'_bta15b', data = d_out, dlimits = dlg
+  endelse
+
+  ;signal success
+  error = 1
+
+  return
+end

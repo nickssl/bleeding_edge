@@ -41,18 +41,25 @@
 ;
 ;       EUV:      If set EUV = 0, omits the ELP EUV proxy panel from the tplot.
 ;
+;       EPS:      If set, creates the EPS files.
+;
+;MAX_POINTS:      The maximum number of points in the downsampled array,
+;                 allowing fast plotting of tplots with many elements. 
+;
+;    CRUISE:      If set, visualizes quicklook plots optimized for the cruise data.
+;
 ;CREATED BY:      Takuya Hara on 2026-02-26.
 ;
 ;LAST MODIFICATION:
 ; $LastChangedBy: hara $
-; $LastChangedDate: 2026-09-18 01:39:12 -0700 (Fri, 18 Sep 2026) $
-; $LastChangedRevision: 34909 $
+; $LastChangedDate: 2026-12-14 15:12:57 -0800 (Mon, 14 Dec 2026) $
+; $LastChangedRevision: 35092 $
 ; $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/escapade/quicklook/esc_ql_tplot.pro $
 ;
 ;-
 PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path, device=device, png=png, $
                   ipath=ipath, reset=reset, blue=blue, gold=gold, bsp=bsp, sbs=sbs, long=long, $
-                  tshift=tshift, l1=l1, keep=keep, clock=clock, pad=pad, euv=euv ;, cjobs=cjobs
+                  tshift=tshift, l1=l1, keep=keep, clock=clock, pad=pad, euv=euv, eps=eps, max_points=max_points, cruise=cruise
 
   TVLCT, red0, green0, blue0, /get
   oneday = 86400.d0
@@ -76,14 +83,12 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
   file_mkdir2, path
 
   IF undefined(date) THEN BEGIN
-     IF undefined(trange) THEN date = '2025-11-15' $
-     ELSE BEGIN
-        tspan = trange
-        IF is_string(tspan) THEN tspan = time_double(tspan)
-        date = tspan[0]
-        nday = DOUBLE( (tspan[1] - tspan[0]) / oneday)
-        IF nday GT 1. THEN IF undefined(long) THEN long = FIX(nday)
-     ENDELSE 
+     IF undefined(trange) THEN get_timespan, trange
+     tspan = trange
+     IF is_string(tspan) THEN tspan = time_double(tspan)
+     date = tspan[0]
+     nday = DOUBLE( (tspan[1] - tspan[0]) / oneday)
+     IF nday GT 1. THEN IF undefined(long) THEN long = FIX(nday)
   ENDIF 
   IF N_ELEMENTS(date) EQ 2 THEN dates = time_intervals(trange=date, /daily_res) ELSE dates = date
 
@@ -114,10 +119,12 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
         FOR j=0, N_ELEMENTS(tr)-1 DO tbar.add, {time: tr[j]}
      ENDIF
      IF KEYWORD_SET(long) THEN tsuffix = ': ' + time_string(tr[0], prec=-3) + ' -> ' + time_string(tr[1], prec=-3) ELSE tsuffix = ''
-     
-     esc_ql_eph, time_string(t0), bsp=bsp, window=wnum, /orbit_only, /load, $
-                 path=path, device=device, png=png, timebar=TEMPORARY(tbar), /boundary  
 
+     IF KEYWORD_SET(eps) THEN popen, path + 'esc_ql_eph_orbit_' + suffix, ys=36., xs=14.4, unit='cm', /enc
+     esc_ql_eph, time_string(t0), bsp=bsp, window=wnum, /orbit_only, /load, $
+                 path=path, device=device, png=png, timebar=TEMPORARY(tbar), /boundary, cruise=cruise  
+     IF KEYWORD_SET(eps) THEN pclose
+     
      options, 'escb_eph_gse', tplot_routine='esc_tplot_var_labels', panel_size=0.4, colors=2
      options, 'escg_eph_gse', tplot_routine='esc_tplot_var_labels', panel_size=0.4, colors=5
      options, 'esc*_eph_gse', 'labflag', /def
@@ -214,6 +221,8 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
         ENDELSE
         options, 'esc' + p + '_emag*', ytitle='EMAG', datagap=10.d0
         options, 'esc' + p + '_emag*tot*', ysubtitle='|B|!C[nT]'
+
+        IF KEYWORD_SET(max_points) THEN options, 'esc' + p + '_emag*_' + ['phi', 'cone', 'clk'] , max_points=FLOAT(max_points)
         undefine, mname
      ENDFOR
      
@@ -222,6 +231,14 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
      bname = 'escb_' + ['iesa_e', 'eesa_e', 'eesa_pad', 'elp_euv', 'iesa_n', 'iesa_v', 'emag_tot', 'emag_' + frame + '_cone', 'emag_' + frame + '_phi', 'eph_gse']
      gname = 'escg_' + ['iesa_e', 'eesa_e', 'eesa_pad', 'elp_euv', 'iesa_n', 'iesa_v', 'emag_tot', 'emag_' + frame + '_cone', 'emag_' + frame + '_phi', 'eph_gse']
 
+     IF KEYWORD_SET(cruise) THEN BEGIN
+        bname[-1] = 'escb_eph_dist'
+        gname[-1] = 'escg_eph_dist'
+        options, [bname[-1], gname[-1]], tplot_routine='esc_tplot_var_labels', format='(F0.2)'
+        options, bname[-1], colors=2
+        options, gname[-1], colors=5
+     ENDIF
+     
      IF KEYWORD_SET(clock) THEN BEGIN
         bname[-3] = (bname[-3]).replace('cone', 'clk')
         gname[-3] = (gname[-3]).replace('cone', 'clk')
@@ -343,12 +360,21 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
            ENDFOR 
         ENDIF 
 
+        IF ~(pad) THEN BEGIN
+           bname[2] = ''
+           gname[2] = ''
+        ENDIF 
+        IF ~(euv) THEN BEGIN
+           bname[3] = ''
+           gname[3] = ''
+        ENDIF
+        ;IF ~(pad) AND ~(euv) THEN options, [bname[9], gname[9]], panel_size=0.5
         
         tplot_options, 'charsize', chsz
         tplot_options, 'title', 'ESCAPADE/BLUE' + tsuffix 
         tplot_options, 'region', [0., 0., 0.5, 1.]
         IF KEYWORD_SET(long) THEN IF long EQ 14 THEN tplot_options, 'var_label', ['doy']
-        tplot, bname, trange=tr, wi=wnum+1, get_plot_pos=tpos
+        tplot, bname[WHERE(bname NE '')], trange=tr, wi=wnum+1, get_plot_pos=tpos
 
         TVLCT, ctbl, /get
         loadct2, 0
@@ -366,7 +392,7 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
         
         tplot_options, 'title', 'ESCAPADE/GOLD' + tsuffix 
         tplot_options, 'region', [0.5, 0., 1., 1.]
-        tplot, gname, trange=tr, wi=wnum+1, /oplot, get_plot_pos=tpos
+        tplot, gname[WHERE(gname NE '')], trange=tr, wi=wnum+1, /oplot, get_plot_pos=tpos
 
         TVLCT, ctbl, /get
         loadct2, 0
@@ -447,7 +473,7 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
            !p.background = !d.table_size-1 ; White background   (color table 34)
            !p.color = 0                    ; Black Pen
         ENDIF ELSE BEGIN                   ; X window
-           wi, wnum+1, wsize=[800, 1000]
+           IF !d.name NE 'PS' THEN wi, wnum+1, wsize=[800, 1000]
         ENDELSE
         IF (zflg) THEN chsz = 1. ELSE IF tag_exist(topt0, 'charsize', /quiet) THEN chsz = topt0.charsize ELSE chsz = 1.
         ;turbo_rainbow, 248, /load
@@ -462,6 +488,8 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
         ENDIF
         IF ~(euv) THEN tname[6] = ''
         IF ~(pad) AND ~(euv) THEN options, [bname[9], gname[9]], panel_size=0.5
+
+        IF KEYWORD_SET(eps) THEN popen, path + prefix.replace('escp', 'esc') + 'tplot_' + suffix + sfix, ys=36., xs=28.8, unit='cm', /enc
         tplot, TEMPORARY(tname), trange=tr, wi=wnum+1, get_plot_pos=tpos
 
         TVLCT, ctbl, /get
@@ -474,6 +502,7 @@ PRO esc_ql_tplot, date, trange=trange, verbose=verbose, window=window, path=path
         xpos = tpos[2, -1]
         XYOUTS, xpos, ypos, '  ' + REVERSE(labnam), color=REVERSE(labcol), /norm, charsize=chsz
         TVLCT, TEMPORARY(ctbl)
+        IF KEYWORD_SET(eps) THEN pclose
         
         IF NOT KEYWORD_SET(keep) THEN BEGIN
            IF tag_exist(topt0, 'charsize', /quiet) THEN tplot_options, 'charsize', topt0.charsize

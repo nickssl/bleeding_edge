@@ -30,32 +30,65 @@
 ;HISTORY:
 ;
 ; $LastChangedBy: dcarpenter $
-; $LastChangedDate: 2026-10-06 10:13:19 -0700 (Tue, 06 Oct 2026) $
-; $LastChangedRevision: 34946 $
+; $LastChangedDate: 2026-12-11 10:33:23 -0800 (Fri, 11 Dec 2026) $
+; $LastChangedRevision: 35082 $
 ; $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/projects/tracers/common/tracers_init.pro $
 ;-
 
 pro tracers_init, reset=reset, local_data_dir=local_data_dir, remote_data_dir=remote_data_dir,$
-    no_color_setup=no_color_setup
+    no_color_setup=no_color_setup, no_download=no_download, remote_source=remote_source
     
-    defsysv, '!tracers', exists=exists
-    if exists then begin
-        if keyword_set(reset) then !tracers.init=0
-    endif else begin
-        defsysv, '!tracers', file_retrieve(/structure_format)
-    endelse
-    if !tracers.init then return ; exit if already initialized.
+    ; when to re-initialize:
+    ; 1) !tracers doesn't exist
+    ; 2) reset is set
+    ; 3) keywords differ from tag values (needs to be updated)
+    if keyword_set(reset) then reset = 1 else reset = 0
+    if ~reset then begin
+        ; determine if the structure needs to be updated
+        defsysv, '!tracers', exists=exists
+        if exists then begin
+            if isa(!tracers,'STRUCT') then begin
+                necc_tags = ['remote_data_dir','local_data_dir','no_download']
+                res = [0,0,0]
+                for i=0,n_elements(necc_tags)-1 do begin
+                    res[i] = ~in_set(strupcase(necc_tags[i]),tag_names(!tracers))
+                endfor
+                if total(res) eq 0 then begin
+                    ; if input arguments are undefined, define them using environment structure
+                    ; if any of the input arguments ARE defined, compare them. If new, environment 
+                    ; structure needs to be updated
+                    if undefined(local_data_dir) then begin
+                        local_data_dir = !tracers.local_data_dir
+                    endif else if local_data_dir ne !tracers.local_data_dir then reset = 1
+                    if undefined(remote_data_dir) then begin
+                        remote_data_dir = !tracers.remote_data_dir
+                    endif else if remote_data_dir ne !tracers.remote_data_dir then reset = 1
+                    if keyword_set(no_download) then begin
+                        if no_download and !tracers.no_download eq 0 then reset = 1
+                        if ~no_download and !tracers.no_download eq 1 then reset = 1
+                    endif
+                    if ~keyword_set(no_download) and !tracers.no_download eq 1 then reset = 1
+                endif else begin
+                    reset = 1
+                endelse
+            endif else begin
+                reset = 1
+            endelse
+        endif else begin
+            reset = 1
+        endelse
+    endif
+    if ~reset then return ; exit if already initialized.
+    defsysv, '!tracers', file_retrieve(/structure_format)
     !tracers.preserve_mtime = 0
     tracers_config,no_color_setup=no_color_setup
     ; Set values for local and remote data directories. 
     ; If passed as arguments, set those values as directories.
-    !tracers.local_data_dir = spd_default_local_data_dir() + 'tracers/'
-    !tracers.remote_data_dir = 'https://tracers-portal.physics.uiowa.edu/'
-    if ~undefined(local_data_dir) then !tracers.local_data_dir = local_data_dir
-    if ~undefined(remote_data_dir) then !tracers.remote_data_dir = remote_data_dir
-    !tracers.local_data_dir = spd_addslash(!tracers.local_data_dir)
-    !tracers.remote_data_dir = spd_addslash(!tracers.remote_data_dir)
-    if keyword_set(no_download) then !tracers.no_download = no_download
+    if undefined(local_data_dir) then local_data_dir = spd_default_local_data_dir() + 'tracers/'
+    if undefined(remote_data_dir) then remote_data_dir = 'https://tracers-portal.physics.uiowa.edu/'
+    !tracers.local_data_dir = spd_addslash(local_data_dir)
+    !tracers.remote_data_dir = spd_addslash(remote_data_dir)
+    if keyword_set(no_download) then !tracers.no_download = 1 else !tracers.no_download = 0
     ;if ~exists then defsysv, '!tracers', file_retrieve(/structure_format)
     ;if keyword_set(reset) then !tracers.init=0
     ;if !tracers.init ne 0 then begin

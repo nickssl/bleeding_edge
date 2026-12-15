@@ -1,71 +1,110 @@
 ;+
+; NAME:
+;       is_tname
+;       
+; DESCRIPTION:
+;       Little helper function to replace common usage for 
+;       checking whether or not a variable is a tplot variable.
+; 
+; PARAMETERS:
+;       varname: required, string
+;               Variable name to check
+; 
+; KEYWORDS:
+;       None
+; 
+; RETURNS:
+;       boolean, 1 if varname is a tplot variable name, 0 otherwise. 
+;-
+function is_tname, varname
+    return, (total(tnames(varname) ne '') ge 1)
+end
+
+;+
 ; NAME: 
 ;       correct_tracers_tplot_vname
 ;
 ; DESCRIPTION:
-;       Renames tplot variables for a given probe, level, instrument, and datatype
+;       Renames tplot variables for a given prefix (logical_source)
 ;       so that the names start with substrings which uniquely identify that tplot
-;       variable. The probe, level, and instrument are added to the front of a tplot 
-;       variable name, if all of the strings are not present in the tplot variable 
-;       name already.
+;       variable.
 ;
-; ARGUMENTS:
+; PARAMETERS:
 ;       vnames: required, array(string)
 ;               Tplot variable names to update.
-;       probe: required, string
-;               Spacecraft associated with vnames.
-;       level: required, string
-;               Data product level associated with vnames.
-;       instrument: required, string
-;               Instrument associated with vnames.
-;       datatype: optional, string
-;               Datatype associated with vnames. currently unused.
-;       data_rate: optional, string
-;               Time resolution associated with vnames. More support for 
-;               data_rate option will be added in the future.
+;       logical_source: required, string
+;               Prefix which each renamed variable will start with.
 ;               
 ; KEYWORDS:
-;       None
+;       skip_rename:
+;               If set, does not attempt to rename tplot variable which matches
+;               original name.
 ;   
 ; RETURNS:
-;       corrected_vnames: array, string
-;               Updated tplot variable names.
+;       array(string): Updated tplot variable names.
 ;-
-function correct_tracers_tplot_vname, vnames, probe, level, $
-    instrument, datatype, data_rate
-    
-    corrected_vnames = vnames
-    
-    prefix = probe + '_' + level + '_' + instrument ;+ '_' + datatype
-    logical_source_tags = [probe, level, instrument] ; , datatype
-    if ~undefined(data_rate) && data_rate ne '' then begin
-        prefix = prefix + '_' + data_rate
-        append_array, logical_source_tags, data_rate
-    endif
-    
-    for i=0, n_elements(corrected_vnames)-1 do begin
-        vname = corrected_vnames[i]
-        new_vname = prefix
-        vname_split = strsplit(vname,'_',/extract)
-
-        foreach vname_part,vname_split do begin
-            if ~in_set(vname_part,logical_source_tags) then begin
-                new_vname = new_vname + '_' + vname_part
-            endif
+function correct_tracers_tplot_vname, vnames, logical_source, skip_rename=skip_rename
+    logical_source_set = strsplit(logical_source,'_',/extract)
+    vnames_corrected = []
+    for i = 0, n_elements(vnames)-1 do begin
+        vname = vnames[i]
+        vname_set = strsplit(vname,'_',/extract)
+        vname_new_set = logical_source_set
+        foreach vname_part, vname_set do begin
+            if ~in_set(vname_part,logical_source_set) then append_array,vname_new_set,[vname_part]
         endforeach
-
-        if (new_vname ne prefix) and is_tname(vname) then begin
-            ; rename vname to new_vname:
-            tplot_rename, vname, new_vname
-        endif
-        corrected_vnames[i] = new_vname
+        vname_new = strjoin(vname_new_set,'_')
+        if vname_new eq logical_source then begin
+            dprint, dlevel=1, "ERROR: failed to update tplot variable named: " + vname
+        endif else begin
+            if keyword_set(skip_rename) then begin
+                append_array, vnames_corrected, vname_new
+            endif else begin
+                if is_tname(vname) then begin
+                    ; rename vname to new_vname:
+                    tplot_rename, vname, vname_new
+                    append_array, vnames_corrected, vname_new
+                endif else begin
+                    dprint, dlevel=1, "ERROR: "+vname+" is not a tplot variable; skipping tplot_rename for this variable..."
+                endelse
+            endelse
+        endelse
     endfor
-    
-    return, corrected_vnames
+    if n_elements(vnames_corrected) eq 0 then append_array, vnames_corrected, ''
+    return, vnames_corrected
 end
 
-function is_tname, varname
-    return, (total(tnames(varname) ne '') ge 1)
+;+
+; NAME:
+;       get_correct_name
+; 
+; DESCRIPTION:
+;       Little helper function to quickly make sure a variable name
+;       has been made unique, if necessary. Replaces otherwise 
+;       frequent usage of correct_tracers_tplot_vname
+; 
+; PARAMETERS:
+;       vname: required, string
+;               Variable name to update to corrected version, if 
+;               applicable.
+;       logical_source: required, string
+;               Prefix which each renamed variable will start with.
+; 
+; KEYWORDS:
+;       unique_tvarnames:
+;               If set, updates vname to unique version, starting with logical_source
+; 
+; RETURNS:
+;       string: unique version of vname if unique_tvarnames set, vname otherwise.
+;       
+;-
+function get_correct_name, vname, logical_source, unique_tvarnames=unique_tvarnames
+    if keyword_set(unique_tvarnames) then begin
+        return, (correct_tracers_tplot_vname([vname], logical_source, /skip_rename))[0]
+    endif else begin
+        return, vname
+    endelse
+    
 end
 
 ;+
@@ -84,7 +123,8 @@ end
 ; 
 ; RETURNS:
 ;       mission_opts, hash structure
-;               Structure containing mission options.
+;               Hash structure containing level, instrument, and datatype options for 
+;               each TRACERS probe
 ;       
 ; USAGE:
 ;   
@@ -228,16 +268,27 @@ end
 ;       login_info: optional, array(string)
 ;               Login credentials, if l1a, l1b data will be retrieved from the 
 ;               'teams' remote_source. Array contains two elements: username and password
-;   
+;       remote_data_dir: optional, string
+;               Remote location to the root of where remote files are stored. If undefined, defaults to remote location
+;               specified by the remote_source parameter.
 ; KEYWORDS:
-;       None
+;       no_download:
+;               Specifies that the data should be retrieved from local system, instead of from
+;               a remote server. If undefined, retrieves from remote server.
+;       load_eph:
+;               Loads ephemeris data
+;       load_roi:
+;               Loads Region of Interest (ROI) data
+;       load_sw:
+;               Loads solar wind (SW) data
 ;   
 ; RETURNS:
 ;       completion_status: int
 ;               A number indicating if the parse was successful. A value of 1 means errors were 
 ;               encountered; otherwise, 0.
 ;-
-function tracers_parse_inputs, mission_opts, probes, levels, instruments, datatypes, cdf_version, data_rates, remote_source, login_info
+function tracers_parse_inputs, mission_opts, probes, levels, instruments, datatypes, cdf_version, data_rates, $
+    remote_source, login_info, remote_data_dir, no_download=no_download, load_roi=load_roi, load_eph=load_eph, load_sw=load_sw 
     ; Probes:
     mission_opts_probes = ['ts1','ts2']
     probes = tracers_parse_input(probes,mission_opts_probes,"probes",['1','2'],'ts','2')
@@ -288,55 +339,108 @@ function tracers_parse_inputs, mission_opts, probes, levels, instruments, dataty
     data_rates = strlowcase(data_rates)
     
     ; Remote Source
+    if undefined(remote_source) then begin
+        remote_source = 'public'
+    endif else begin
+        ; if remote_source explictly defined, set remote_data_dir
+        if remote_source eq 'public' then remote_data_dir = 'https://tracers-portal.physics.uiowa.edu/'
+    endelse
     remote_source_opts = ['public','teams','spdf']
-    if undefined(remote_source) then remote_source = 'public'
     if ~in_set(remote_source,remote_source_opts) then begin
         dprint, dlevel=2,"ERROR: remote_source must be one of: "+remote_source_opts
+        return, 1
     endif
     if (in_set('l1a',levels) or in_set('l1b',levels)) and remote_source ne 'teams' then begin
         dprint, dlevel=2,'L1A and L1B data are only available in the team portal; changing remote source to "teams"...'
         remote_source = 'teams'
     endif
-    if ~undefined(login_info) then begin
+    ; roi is not found on spdf server
+    if keyword_set(load_roi) and STRLOWCASE(remote_source) eq 'spdf' then begin
+        dprint, dlevel=1, "WARNING: roi data is not available on SPDF servers. Changing remote_source to 'public'..."
+        remote_source = 'public'
+    endif
+    ; eph and sw are only found on internal site
+    if (keyword_set(load_eph) or keyword_set(load_sw)) and STRLOWCASE(remote_source) ne 'teams' then begin
+        dprint, dlevel=1, "WARNING: ephemeris and solar wind data are only available on teams data portal. Changing remote_source to 'teams'..."
         remote_source = 'teams'
-        if ~is_array(login_info) then begin
-            dprint, dlevel=2,'ERROR: login_info must be array of strings, where the first element contains the username and the second element contains the password.'
-            return,1
-        endif else begin
-            if n_elements(login_info) lt 2 then begin
+    endif
+    
+    if ~keyword_set(no_download) then begin
+        if ~undefined(login_info) then begin
+            ;remote_source = 'teams'
+            if ~is_array(login_info) then begin
                 dprint, dlevel=2,'ERROR: login_info must be array of strings, where the first element contains the username and the second element contains the password.'
                 return,1
+            endif else begin
+                if n_elements(login_info) lt 2 then begin
+                    dprint, dlevel=2,'ERROR: login_info must be array of strings, where the first element contains the username and the second element contains the password.'
+                    return,1
+                endif
+            endelse
+        endif else begin
+            if remote_source eq 'teams' then begin
+                dprint, dlevel=2,'Team portal selected for remote_source, but login_info not provided. Prompting...'
+                dprint, 'Please enter teams username:'
+                un = strarr(1)
+                read, un
+                if un eq '' then begin
+                    dprint, dlevel=2,'Username required for team portal access... Exiting... '
+                    return, 1
+                endif
+                dprint, 'Please enter teams password:'
+                pw = strarr(1)
+                read, pw
+                if pw eq '' then begin
+                    dprint, dlevel=2,'Password required for team portal access... Exiting... '
+                    return, 1
+                endif
+                login_info = [un,pw]
+                undefine, un, pw
             endif
         endelse
-    endif else begin
-        if remote_source eq 'teams' then begin
-            dprint, dlevel=2,'Team portal selected for remote_source, but login_info not provided. Prompting...'
-            dprint, 'Please enter teams username:'
-            un = strarr(1)
-            read, un
-            if un eq '' then begin
-                dprint, dlevel=2,'Username required for team portal access... Exiting... '
-                return, 1
-            endif
-            dprint, 'Please enter teams password:'
-            pw = strarr(1)
-            read, pw
-            if pw eq '' then begin
-                dprint, dlevel=2,'Password required for team portal access... Exiting... '
-                return, 1
-            endif
-            login_info = [un,pw]
-            undefine, un, pw
-        endif
-    endelse
+    endif
     
+    if undefined(remote_data_dir) then begin
+        if remote_source eq 'teams' then remote_data_dir = 'https://tracers-portal.physics.uiowa.edu/teams/flight/'
+        if remote_source eq 'spdf' then remote_data_dir = 'https://spdf.gsfc.nasa.gov/pub/data/tracers/'
+    endif
     return,0
 end
 
+;+
+; NAME: 
+;       tracers_make_url
+;       
+; DESCRIPTION:
+;       Little helper function to handle the different remote sources when constructing URLs
+; 
+; PARAMETERS:
+;       remote_source: {'public','teams','spdf'}
+;               Selects the style of URL to construct.
+;       source: required, struct
+;               Environment variable structure containing retrieval information.
+;       probe: required, string
+;               Spacecraft identifier.
+;       level: required, string
+;               Data product level.
+;       instrument: required, string
+;               Instrument identifier.
+;       datatype: required, string
+;               Instrument data product identifier.
+;       dailyname: required, string
+;               Date, in format of YYYYMMDD, where YYYY is the year, MM is the month, and DD is
+;               the day.
+; 
+; KEYWORDS:
+;       None
+;       
+; RETURNS:
+;       string: URL which should contain data for a given date.
+;               
+;-
 function tracers_make_url, remote_source, source, probe, level, instrument, datatype, daily_name
     case STRLOWCASE(remote_source) of
         'spdf': begin
-            
             remote_dir = tracers_make_spdf_url(source_remote_dir=source.remote_data_dir, $
                 probe=probe, level=level, instrument=instrument, datatype=datatype, $
                 daily_name=daily_name)
@@ -361,193 +465,18 @@ end
 
 ;+
 ; NAME:
-;       tracers_retrieve_and_tplot_load
-;
-; DESCRIPTION:
-;       Retrieve TRACERS data, by specifying logical source of data and remote server. 
-;       The data CDF files are then loaded into tplot variables. The tplot variable names 
-;       are corrected so that each tplot variable contains the probe, level, and instrument, 
-;       in addition to any unique substrings of the original tplot variable.
-;   
-; PARAMETERS:
-;       source: required, string
-;               System variable containing local and remote source paths.
-;       tr: required, array
-;               Time range of data to retrieve and load.  
-;       probe: required, string
-;               Spacecraft specification. Options are 'ts1' and 'ts2'
-;       level: required, string
-;               Data product level. Options are 'l1a', 'l1b', 'l2', and 'l3' 
-;       instrument: required, string
-;               Data instrument. 
-;       datatype: required, string
-;               Instrument data type.
-;       cdf_version: required, string
-;               Version of the data CDF file.
-;       data_rate: required, string
-;               Time resolution of the data.
-;       remote_source: required, string
-;               Remote server from which the data will be retrieved. Options are 
-;               'public', 'spdf', and 'teams'.
-;       login_info: optional, array(string)
-;               Login credentials, if l1a, l1b data will be retrieved from the 
-;               'teams' remote_source. Array contains two elements: username and password
-;       varformat: optional, string
-;               String pattern (wildcards accepted) which specifies which CDF variables
-;               to load into tplot variables. If undefined, loads all non-support CDF
-;               data variables into tplot variables.
-;       suffix: optional, string
-;               Appends string to end of tplot variable name.
-;       cdf_filenames: bidirectional, array(string)
-;               Array containing retrieved/loaded CDF file paths.
-;       versions: bidirectional, array
-;               Array containing retrieved and loaded versions of the CDF data.
-;       tplotnames: bidirectional, array
-;               Array containing loaded tplot variable names. 
-; KEYWORDS:  
-;       pred:
-;               Retrieves predicted state data. If undefined, uses definitive 
-;               state data. This keyword is potentially unused.
-;       no_download:
-;               Specifies that the data should be retrieved from local system, instead of from
-;               a remote server. If undefined, retrieves from remote server.
-;       download_only:
-;               Specifies that the data should be downloaded, but not loaded into tplot variables.
-;       get_support_data:
-;               Loads CDF support data in addition to data variables. 
-;       number_records:
-;               Record if only one record and not full cdf-file is requested
-;       center_measurement:
-;               If set, timestamps will be shifted so that each measurement time is in the middle 
-;               of the data interval, for consistency with other instruments
-;       unique_tvarnames:
-;               Renames tplot variables to ensure uniqueness. If not set,
-;               some tplot variable names loaded from data CDFs (especially support data)
-;               might contain duplicates.
-;       tt2000:
-;               Keep TT200 time in unsigned long format
-;
-; RETURNS:
-;       retrieval_status: int
-;           A number indicating if the retrieval was successful. 
-;           Should just return 0.
-;-
-function tracers_retrieve_and_tplot_load, source, tr, probe, level, instrument, datatype, cdf_version, data_rate, $
-    remote_source, login_info, varformat, suffix, cdf_filenames, versions, tplotnames, $
-    pred=pred, no_download=no_download, download_only=download_only, get_support_data=get_support_data, $
-    number_records=number_records, center_measurement=center_measurement, unique_tvarnames=unique_tvarnames, tt2000=tt2000
-    
-    ; TODO: add load_eph and load_sw checks here?
-    
-    ; initialize arrays to contain retrieved and locally saved files.
-    files_to_load = []
-    
-    ; Download file for each date in daily_names:
-    foreach daily_name, file_dailynames(trange=tr, /unique, times=times) do begin
-        ; create remote file name:
-        file_remote_name = probe + '_' + level + '_' + instrument + '_' + datatype + '_' + daily_name + '_v' + cdf_version + '.cdf'
-        ; define remote path:
-        file_remote_dir = tracers_make_url(remote_source, source, probe, level, instrument, datatype, daily_name)
-        if ~isa(file_remote_dir,/string) then return,1
-        
-        ; Define local path using dailyname for year, month, and day:
-        file_local_dir = spd_addslash(filepath('', $
-            ROOT_DIR=source.local_data_dir, $
-            SUBDIRECTORY=[probe, level, instrument, $
-            strmid(daily_name,0,4), $
-            strmid(daily_name,4,2), $
-            strmid(daily_name,6,2)]))
-        
-        ; download file for given date:
-        if ~keyword_set(no_download) then begin
-            if file_test(file_local_dir,/dir) eq 0 then file_mkdir2, file_local_dir
-            dprint, dlevel=1, 'Downloading ' + file_remote_name + ' to ' + file_local_dir
-            undefine, url_username
-            undefine, url_password
-            if isa(login_info,/array) then begin
-                if n_elements(login_info) eq 2 then begin
-                    url_username = login_info[0]
-                    url_password = login_info[1]
-                endif else begin
-                    dprint, dlevel=2, "ERROR: login_info must have 2 elements!"
-                    return,1
-                endelse
-            endif
-            paths = spd_download(remote_file=file_remote_name, remote_path=file_remote_dir, $
-                local_file=file_local_name, local_path=file_local_dir, $
-                last_version=1, url_username=url_username, url_password=url_password)
-            ; Extract Version:
-            if undefined(paths) or paths eq '' then begin
-                dprint, dlevel=2, 'Unable to download ' + file_remote_name
-            endif else begin
-                append_array, versions, STRJOIN(STRSPLIT((STRSPLIT(file_local_name,'_v',/EXTRACT))[-1],'.cdf',/EXTRACT),'.')
-            endelse
-            undefine, file_local_name
-            undefine, file_remote_dir
-        endif
-        ; Check for local files (regardless whether or not they were downloaded):
-        file_to_load_results = file_search(file_local_dir, file_remote_name)
-        if n_elements(file_to_load_results) gt 0 then begin
-            ; There should only be 1 file loaded, unless cdf_data_version is a wildcard
-            append_array, files_to_load, file_to_load_results[-1]
-        endif else begin
-            dprint, dlevel=2,"ERROR: Could not find locally saved file with a name matching the following pattern: " + file_local_dir + file_remote_name
-        endelse
-        undefine, file_remote_name
-    endforeach
-    ; TODO: is this necessary?
-    files_to_load = spd_uniq(files_to_load)
-    ; load queued files:
-    if ~keyword_set(download_only) then begin
-        if n_elements(files_to_load) gt 0 then begin
-            spd_cdf2tplot, files_to_load, $
-                tplotnames=files_to_load_tnames, $
-                loaded_versions=files_to_load_versions, $
-                varformat=varformat, suffix=suffix, tt2000=tt2000, $
-                get_support_data=get_support_data, /load_labels, $
-                number_records=number_records, $
-                center_measurement=center_measurement
-            ; check if tplot variables were successfully loaded:
-            if (n_elements(files_to_load_tnames) gt 0) and (files_to_load_tnames ne '') and (files_to_load_tnames ne ['']) then begin
-                if undefined(where(files_to_load_tnames eq '', /null)) then begin
-                    ; all of the tplot variable names should have valid values
-                    if keyword_set(unique_tvarnames) then begin
-                        ; make sure the tplot variable names are unique:
-                        files_to_load_tnames = correct_tracers_tplot_vname(files_to_load_tnames, probe, level, $
-                            instrument, datatype, data_rate)
-                    endif
-                endif else begin
-                    ; tplot names contain ''
-                    dprint, dlevel=2,"ERROR: At least one of the tplot variables were assigned an empty name!"
-                    return,1
-                endelse
-            endif else begin
-                dprint, dlevel=2,"ERROR: No tplot variables were loaded!"
-                return,1
-            endelse
-            ; append loaded tnames to array:
-            append_array, tplotnames, spd_uniq(files_to_load_tnames)
-        endif else begin
-            dprint, dlevel=2,"ERROR: No files were found to load!"
-            return,1
-        endelse
-    endif
-    append_array, cdf_filenames, files_to_load
-    return,0
-end
-
-;+
-; NAME:
 ;       tracers_modify_ace_tplot_variables
 ;
 ; DESCRIPTION:
 ;       Adjusts ACE instrument tplot variables after they have been loaded.
 ;   
 ; PARAMETERS:
-;       None
+;       probes: required, array(string)
+;               Spacecraft identifiers
 ;   
 ; KEYWORDS:
-;       None
+;       unique_tvarnames:
+;               If set, updates vname to unique version, starting with logical source
 ;   
 ; RETURNS:
 ;       modify_status: int
@@ -558,9 +487,11 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
     if is_tname('ts?_l*_ace_*') then begin
         ; There are ACE tplot variables which have been loaded; proceed.
         foreach probe, probes do begin
+            logical_source = ([probe,level,'ace']).join('_')
+            
             ; _l2_ace_energy
             varname = ([probe,level,'ace','energy']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             get_data, varname, output_time, output_data
             if is_array(output_data) then begin
                 energy_ave = reform(output_data)
@@ -570,7 +501,7 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
             
             ; _l2_ace_energy_anode_factor
             varname = ([probe,level,'ace','energy_anode_factor']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             get_data, varname, output_time, output_data
             if is_array(output_data) and ~undefined(energy_ave) then begin
                 energy_detailed = energy_ave # output_data
@@ -579,7 +510,7 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
 
             ; _l2_ace_def
             varname = ([probe,level,'ace','def']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             get_data, varname, output_time, output_data
             if is_array(output_data) then begin
                 def = output_data
@@ -590,7 +521,7 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
             
             ; _l2_ace_TSCS_anode_angle
             varname = ([probe,level,'ace','TSCS_anode_angle']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             get_data, varname, output_time, output_data
             if is_array(output_data) then begin
                 anode_angle = reform(output_data)
@@ -600,7 +531,7 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
             
             ; _l2_ace_counts
             varname = ([probe,level,'ace','counts']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             get_data, varname, output_time, output_data
             if is_array(output_data) then begin
                 counts = output_data
@@ -611,7 +542,7 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
             
             ; _l2_ace_background_counts
             varname = ([probe,level,'ace','background_counts']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             get_data, varname, output_time, output_data
             if is_array(output_data) then begin
                 bgcounts = output_data
@@ -659,19 +590,19 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
                 if ~undefined(energies) then begin
                     if ~undefined(espec) then begin
                         varname = ([probe,'ace','en_eflux']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: energies, y: espec, ylog: 1, zlog: 1, ytitle: 'Energy [eV]', ztitle: 'Diff. En. Flux', spec: 1, ystyle: 1, no_interp: 1}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                     if ~undefined(especc) then begin
                         varname = ([probe,'ace','en_counts']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: energies, y: especc, ylog: 1, zlog: 1, ytitle: 'Energy [eV]', ztitle: 'Average!cCounts', spec: 1, ystyle: 1, no_interp: 1}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                     if ~undefined(especcb) then begin
                         varname = ([probe,'ace','en_bg_counts']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: energies, y: especcb, ylog: 1, zlog: 1, ytitle: 'Energy [eV]', ztitle: 'Average!cBackground!cCounts', spec: 1, ystyle: 1, no_interp: 1}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
@@ -679,44 +610,44 @@ function tracers_modify_ace_tplot_variables, probes, unique_tvarnames=unique_tva
                 if ~undefined(angles) then begin
                     if ~undefined(aspec) then begin
                         varname = ([probe,'ace','an_eflux']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: angles, y: aspec, zlog: 1, ytitle: 'Anode Angle', ztitle: 'Diff. En. Flux', spec: 1, ystyle: 1, no_interp: 1}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                     if ~undefined(aspecc) then begin
                         varname = ([probe,'ace','an_counts']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: angles, y: aspecc, zlog: 1, ytitle: 'Anode Angle', ztitle: 'Average!cCounts', spec: 1, ystyle: 1, no_interp: 1}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                     if ~undefined(aspeccb) then begin
                         varname = ([probe,'ace','an_bg_counts']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: angles, y: aspeccb, zlog: 1, ytitle: 'Anode Angle', ztitle: 'Average!cBackground!cCounts', spec: 1, ystyle: 1, no_interp: 1}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                     if ~undefined(efluxes) then begin
                         varname = ([probe,'ace','an_eflux_total']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: transpose(angles), y: efluxes, zlog: 1, ztitle: 'Total En. Flux', ystyle: 1, spec: 1, no_interp: 1, ytitle: 'Anode Angle'}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                     if ~undefined(charens) then begin
                         varname = ([probe,'ace','an_char_en']).join('_')
-                        if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                        varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                         store_data, varname, data = {x: output_time, v: transpose(angles), y: charens, zlog: 1, ztitle: 'Characteristic!cEnergy [eV]', ystyle: 1, spec: 1, no_interp: 1, ytitle: 'Anode Angle'}, dlimits = {datagap: 60}
                         undefine, varname
                     endif
                 endif
                 if ~undefined(energy_ave) and ~undefined(charangs) then begin
                     varname = ([probe,'ace','en_char_ang']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'ace'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: output_time, v: transpose(energy_ave), y: charangs, ztitle: 'Characteristic!cAngle', ystyle: 1, ylog: 1, spec: 1, no_interp: 1, ytitle: 'Energy [eV]'}, dlimits = {datagap: 60}
                     undefine, varname
                 endif 
             endif
-        endforeach
-    endif
+        endforeach ; probe loop
+    endif ; ace tvar check
     return,0
 end
 
@@ -728,10 +659,12 @@ end
 ;       Adjusts ACI instrument tplot variables after they have been loaded.
 ;   
 ; PARAMETERS:
-;       None
+;       probes: required, array(string)
+;               Spacecraft identifiers
 ;   
 ; KEYWORDS:
-;       None
+;       unique_tvarnames:
+;               If set, updates vname to unique version, starting with logical source
 ;   
 ; RETURNS:
 ;       modify_status: int
@@ -741,9 +674,10 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
     if is_tname('ts?_l*_aci_*') then begin
         foreach probe, probes do begin
             level = 'l2'
+            logical_source = ([probe,level,'aci']).join('_')
             ; ACI differential energy flux
             varname = ([probe,level,'aci','tscs_def']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = out_dat, limit = out_lim, dlimit = out_dlim
                 if isa(out_dat, 'struct') then begin
@@ -752,7 +686,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; angle-averaged energy spectrogram: mean over 16 anode angles
                     espec_avg = total(out_dat.y, 3) / n_elements(out_dat.v2) ; look angles
                     varname = ([probe,level,'aci','en_eflux_avg']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: espec_avg, v: energy_steps}, $
                         limit = {ylog: 1, zlog: 1, ytitle: strupcase(probe) + '!CEnergy [eV]', ztitle: 'Avg Diff. En. Flux', $
                         spec: 1, yrange: [8., 2.e4], ystyle: 1, no_interp: 1}, $
@@ -760,7 +694,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; angle-integrated energy spectrogram: sum over 16 anode angles
                     espec_int = total(out_dat.y, 3)
                     varname = ([probe,level,'aci','en_eflux_int']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: espec_int, v: energy_steps}, $
                         limit = {ylog: 1, zlog: 1, ytitle: strupcase(probe) + '!CEnergy [eV]', ztitle: 'Int. Diff. En. Flux', $
                         spec: 1, yrange: [8., 2.e4], ystyle: 1, no_interp: 1}, $
@@ -768,7 +702,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; energy-averaged angle spectrogram: mean over 47 energy channels
                     aspec = total(out_dat.y, 2) / n_elements(out_dat.v1)
                     varname = ([probe,level,'aci','an_eflux_avg']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: aspec, v: angle_Steps}, $
                         limit = {ylog: 0, zlog: 1, ytitle: strupcase(probe) + '!CAnode Angle', ztitle: 'Avg Diff. En. Flux', $
                         spec: 1, ystyle: 1, no_interp: 1}, $
@@ -779,7 +713,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
             
             ; ACI counts
             varname = ([probe,level,'aci','tscs_counts']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]            
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = out_dat, limit = out_lim, dlimit = out_dlim
                 if isa(out_dat, 'struct') then begin
@@ -788,7 +722,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; angle-averaged counts energy spectrogram: mean over 16 anode angles
                     especc_avg = total(out_dat.y, 3) / n_elements(out_dat.v2) ; look angles
                     varname = ([probe,level,'aci','en_counts_avg']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: especc_avg, v: energy_steps}, $
                         limit = {ylog: 1, zlog: 1, ytitle: strupcase(probe) + '!CEnergy [eV]', ztitle: 'Avg Counts', $
                         spec: 1, ystyle: 1, zrange: [1.e-2, 1.e2], no_interp: 1}, $
@@ -796,7 +730,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; angle-integrated counts energy spectrogram: sum over 16 anode angles
                     especc_int = total(out_dat.y, 3)
                     varname = ([probe,level,'aci','en_counts_int']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: especc_int, v: energy_steps}, $
                         limit = {ylog: 1, zlog: 1, ytitle: strupcase(probe) + '!CEnergy [eV]', ztitle: 'Int. Counts', $
                         spec: 1, ystyle: 1, zrange: [1.e-2, 1.e2], no_interp: 1}, $
@@ -804,7 +738,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; energy-averaged angle spectrogram: mean over 47 energy channels
                     aspecc = total(out_dat.y, 2) / n_elements(out_dat.v1)
                     varname = ([probe,level,'aci','an_counts_avg']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: aspecc, v: angle_Steps}, $
                         limit = {ylog: 0, zlog: 1, ytitle: strupcase(probe) + '!CAnode Angle', ztitle: 'Avg Counts', $
                         spec: 1, ystyle: 1, zrange: [1.e-2, 1.e2], no_interp: 1}, $
@@ -815,7 +749,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
 
             ; ACI pitch angle -- currently does not appear to be available
             varname = ([probe,level,'aci','pitch_angle']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = out_dat, limit = out_lim, dlimit = out_dlim
                 if isa(out_dat, 'struct') then begin
@@ -828,8 +762,10 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
             
             ; ACI flux
             level = 'l1b'
+            logical_source = ([probe,level,'aci']).join('_')
+            
             varname = ([probe,level,'aci','tscs_flux']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = out_dat, limit = out_lim, dlimit = out_dlim
                 if isa(out_dat, 'struct') then begin
@@ -839,7 +775,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; angle spectrogram: flux integrated over energy bins
                     aflux_int = total(out_dat.y, 3)
                     varname = ([probe,level,'aci','an_flux_int']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: aflux_int, v: angle_steps}, $
                         limit = {ylog: 0, zlog: 1, ytitle: strupcase(probe) + '!CAnode Angle', ztitle: 'Int. Flux', $
                         spec: 1, ystyle: 1, no_interp: 1}, $
@@ -847,7 +783,7 @@ function tracers_modify_aci_tplot_variables, probes, unique_tvarnames=unique_tva
                     ; energy spectrogram: flux integrated over anode angles (look direction)
                     eflux_int = total(out_dat.y, 2)
                     varname = ([probe,level,'aci','en_flux_int']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'aci'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: out_dat.x, y: eflux_int, v: energy_steps}, $
                         limit = {ylog: 1, zlog: 1, ytitle: strupcase(probe) + '!CEnergy [eV]', ztitle: 'Int. Flux', $
                         spec: 1, ystyle: 1, no_interp: 1}, $
@@ -868,10 +804,12 @@ end
 ;       Adjusts ACI instrument tplot variables after they have been loaded.
 ;   
 ; PARAMETERS:
-;       None
+;       probes: required, array(string)
+;               Spacecraft identifiers
 ;
 ; KEYWORDS:
-;       None
+;       unique_tvarnames:
+;               If set, updates vname to unique version, starting with logical source
 ;   
 ; RETURNS:
 ;       modify_status: int
@@ -881,61 +819,63 @@ function tracers_modify_efi_tplot_variables, probes, unique_tvarnames=unique_tva
     if is_tname('ts?_l*_efi_*') then begin
         foreach probe, probes do begin
             level = 'l2'
+            logical_source = ([probe,level,'efi']).join('_')
             ; EDC options
             varname = ([probe,level,'efi','edc*_gei']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames) 
             if is_tname(varname) then options, varname, labflag = 1, labels = ['EX!DGEI!N', 'EY!DGEI!N', 'EZ!DGEI!N'], colors = ['r', 'g', 'b']
             varname = ([probe,level,'efi','edc*_fac']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, labflag = 1, labels = ['EX!DFAC!N', 'EY!DFAC!N', 'EZ!DFAC!N'], colors = ['r', 'g', 'b']
+            
             varname = ([probe,level,'efi','edc*_fvc']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, labflag = 1, labels = ['EX!DFVC!N', 'EY!DFVC!N', 'EZ!DFVC!N'], colors = ['r', 'g', 'b']
             varname = ([probe,level,'efi','edc*_gsm']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, labflag = 1, labels = ['EX!DGSM!N', 'EY!DGSM!N', 'EZ!DGSM!N'], colors = ['r', 'g', 'b']
             varname = ([probe,level,'efi','edc*_TSCS']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, labflag = 1, labels = ['EX!DTSCS!N', 'EY!DTSCS!N', 'EZ!DTSCS!N'], colors = ['r', 'g', 'b']
             
             ; VDC options and derived variables.
             varname = ([probe,level,'efi','vdc_xminus']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then get_data, varname, data = dxm, limits = lxm, dlimits = dlxm
             varname = ([probe,level,'efi','vdc_xplus']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then get_data, varname, data = dxp, limits = lxp, dlimits = dlxp
             varname = ([probe,level,'efi','vdc_yminus']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then get_data, varname, data = dym, limits = lym, dlimits = dlym
             varname = ([probe,level,'efi','vdc_yplus']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then get_data, varname, data = dyp, limits = lyp, dlimits = dlyp
             if isa(dxm, 'struct') and isa(dxp, 'struct') and isa(dym, 'struct') and isa(dyp, 'struct') then begin
                 varname = ([probe,level,'efi','vdc_xavg']).join('_')
-                if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                 store_data, varname, data = {x: dxm.x, y: 0.5 * (dxm.y + dxp.y)}
                 varname = ([probe,level,'efi','vdc_yavg']).join('_')
-                if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                 store_data, varname, data = {x: dym.x, y: 0.5 * (dym.y + dyp.y)}
                 varname = ([probe,level,'efi','vdc_xyavg']).join('_')
-                if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                 store_data, varname, data = {x: dxm.x, y: 0.25 * (dxm.y + dxp.y + dym.y + dyp.y)}
             endif
             ; set VDC variable colors
             varname = ([probe,level,'efi','vdc_*']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, colors = ['r']
             
             ; EAC options and derived variables.
             varname = ([probe,level,'efi','eac']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, colors = ['r', 'g'], labflag = 1, labels = ['X', 'Y']
             varname = ([probe,level,'efi','eac_x_spec']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, spec = 1, zlog = 1, zrange = [1.0e-12, 1.0e-9]
             varname = ([probe,level,'efi','eac_y_spec']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, spec = 1, zlog = 1, zrange = [1.0e-12, 1.0e-9]
             
             ; HSK options and derived variables.
@@ -945,52 +885,52 @@ function tracers_modify_efi_tplot_variables, probes, unique_tvarnames=unique_tva
             dibias_ddac = 10.74e-3 ; (uA/sensor)/(DAC count)
             
             varname = ([probe,level,'efi','bias1_dig']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = d, limits = l, dlimits = dl
                 if isa(d, 'struct') then begin
                     varname = ([probe,level,'efi','bias1_uA']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: d.x, y: (ibias_0 + dibias_ddac * d.y)}
                 endif
             endif
             varname = ([probe,level,'efi','bias2_dig']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = d, limits = l, dlimits = dl
                 if isa(d, 'struct') then begin
                     varname = ([probe,level,'efi','bias2_uA']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: d.x, y: (ibias_0 + dibias_ddac * d.y)}
                 endif
             endif
             varname = ([probe,level,'efi','bias3_dig']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = d, limits = l, dlimits = dl
                 if isa(d, 'struct') then begin
                     varname = ([probe,level,'efi','bias3_uA']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: d.x, y: (ibias_0 + dibias_ddac * d.y)}
                 endif
             endif
             varname = ([probe,level,'efi','bias4_dig']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = d, limits = l, dlimits = dl
                 if isa(d, 'struct') then begin
                     varname = ([probe,level,'efi','bias4_uA']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_data, varname, data = {x: d.x, y: (ibias_0 + dibias_ddac * d.y)}
                 endif
             endif
             varname = ([probe,level,'efi','bias?_*']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, ([probe,level,'efi','bias?_*']).join('_'), colors = ['r']
             
             ; EHF options and derived variables.
             varname = ([probe,level,'efi','hf_spec']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = d, limits = l, dlimits = dl
                 if isa(d, 'struct') then begin
@@ -1024,37 +964,479 @@ function tracers_modify_efi_tplot_variables, probes, unique_tvarnames=unique_tva
             endif
             
             level = 'l1b'
+            logical_source = ([probe,level,'efi']).join('_')
+            
             varname = ([probe,level,'efi','edc*_roi']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, labflag = 1, labels = ['EX', 'EY', 'EZ'], colors = ['r', 'g', 'b']
             
             varname = ([probe,level,'efi','ehf']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, spec = 1, ylog = 1, zlog = 1
             
             ; eac
             undefine,out_dat
             varname = ([probe,level,'efi','eac']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then begin
                 get_data, varname, data = out_dat, limit = lim, dlimit = dlim
                 if isa(out_dat, 'struct') then begin
                     ch1 = reform(out_dat.y[*, 0, *]) ; channel 1
                     ch2 = reform(out_dat.y[*, 1, *]) ; channel 2
                     varname = ([probe,level,'efi','eac_ch1']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_Data, varname, data = {x: out_dat.x, y: ch1, v: out_dat.v}, limit = {spec: 1}, dlimit = dlim
                     varname = ([probe,level,'efi','eac_ch2']).join('_')
-                    if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+                    varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
                     store_Data, varname, data = {x: out_dat.x, y: ch2, v: out_dat.v}, limit = {spec: 1}, dlimit = dlim
                 endif
             endif
 
             varname = ([probe,level,'efi','eac_ch*']).join('_')
-            if keyword_set(unique_tvarnames) then varname = (correct_tracers_tplot_vname([varname],probe,level,'efi'))[0]
+            varname = get_correct_name(varname, logical_source, unique_tvarnames=unique_tvarnames)
             if is_tname(varname) then options, varname, spec = 1
         endforeach
     endif        
+end
+
+;+
+; NAME: 
+;       tracers_make_filepatterns
+; 
+; DESCRIPTION:
+;       Creates retrieval file name patterns, remote directory paths, local directory paths.
+;       Generates the essential parameters to retrieve and load data.
+; 
+; PARAMETERS:
+;       source: required, struct
+;               Environment variable structure containing retrieval information.
+;       mission_opts: required, struct
+;               Hash structure containing level, instrument, and datatype options for
+;               each TRACERS probe
+;       remote_source
+;               Name of remote server from which the data will be retrieved. Options are 'public','spdf', and 'teams'.
+;       tr: required, array
+;               Time range of data to retrieve and load.
+;       probe: required, array(string)
+;               Spacecraft identifiers.
+;       levels: required, array(string)
+;               Data product levels.
+;       instruments: required, array(string)
+;               Instrument identifiers.
+;       datatypes: required, array(string)
+;               Instrument data product identifiers.
+;       cdf_version: required, string
+;               Version of the data CDF file.
+;       file_name_patterns: bidirectional, array(string)
+;               File name patterns used for retrieval.
+;       file_remote_dirs: bidirectional, array(string)
+;               Remote directory paths used for retrieval.
+;       file_local_dirs: bidirectional, array(string)
+;               Local directory paths used for loading. 
+;       logical_sources: bidirectional, array(string)
+;               Unique data identifiers (usually in form of 'probe_level_instrument')
+; 
+; KEYWORDS:
+;       load_eph:
+;               Loads ephemeris data
+;       load_roi:
+;               Loads Region of Interest (ROI) data
+;       load_sw:
+;               Loads solar wind (SW) data
+;       ancillary_only:
+;               If set, ignores instrument data and only makes patterns for eph, roi, or sw data.
+;       pred:
+;               Retrieves predicted state data. If undefined, uses definitive
+;               state data.
+;-
+function tracers_make_filepatterns, source, mission_opts, remote_source, $
+    tr, probes, levels, instruments, datatypes, cdf_version, $
+    file_name_patterns=file_name_patterns, file_remote_dirs=file_remote_dirs, file_local_dirs=file_local_dirs, logical_sources=logical_sources, $
+    load_eph=load_eph, load_sw=load_sw, load_roi=load_roi, ancillary_only=ancillary_only, pred=pred
+    
+    file_name_patterns = []
+    file_remote_dirs = []
+    file_local_dirs = []
+    logical_sources = []
+    ; Download file for each date in daily_names:
+    foreach daily_name, file_dailynames(trange=tr, /unique, times=times) do begin
+        foreach probe, probes do begin
+            if keyword_set(load_eph) then begin
+                ; create eph file logical source, name pattern, local_dir:
+                if keyword_set(pred) then begin
+                    dtype = 'pred'
+                    subdir = 'predict'
+                endif else begin
+                    dtype = 'def'
+                    subdir = 'def'
+                endelse
+                logical_source = ([probe,dtype,'ead']).join('_')
+                file_name_pattern = ([logical_source,daily_name,'v'+cdf_version]).join('_') + '.cdf'
+                ; Define local path using dailyname for year, month, and day:
+                file_local_dir = spd_addslash(filepath('', $
+                    ROOT_DIR=source.local_data_dir, $
+                    SUBDIRECTORY=[probe, 'ead', subdir, $
+                    strmid(daily_name,0,4), $
+                    strmid(daily_name,4,2), $
+                    strmid(daily_name,6,2)]))
+                append_array,logical_sources,logical_source
+                append_array,file_name_patterns,file_name_pattern
+                append_array,file_local_dirs,file_local_dir
+                
+                ; define eph remote dir:
+                file_remote_dir = spd_addslash(source.remote_data_dir + (['SOC', STRUPCASE(probe),'ead',subdir]).join('/'))
+                append_array,file_remote_dirs,file_remote_dir
+                
+                undefine, logical_source, file_name_pattern, file_local_dir, file_remote_dir
+            endif
+            
+            if ~keyword_set(ancillary_only) then begin
+                foreach level, levels do begin
+                    foreach instrument, instruments do begin
+                        foreach datatype, datatypes do begin
+                            if in_set(datatype, mission_opts[level,instrument]) then begin
+                                ; create instrument file logical source, name pattern, and local dir:
+                                logical_source = ([probe,level,instrument]).join('_')
+                                file_name_pattern = ([logical_source,datatype,daily_name,'v'+cdf_version]).join('_') + '.cdf'
+                                file_local_dir = spd_addslash(filepath('', $
+                                    ROOT_DIR=source.local_data_dir, $
+                                    SUBDIRECTORY=[probe, level, instrument, $
+                                    strmid(daily_name,0,4), $
+                                    strmid(daily_name,4,2), $
+                                    strmid(daily_name,6,2)]))
+                                append_array,logical_sources,logical_source
+                                append_array,file_name_patterns,file_name_pattern
+                                append_array,file_local_dirs,file_local_dir
+                                
+                                ; create instrument remote path:
+                                file_remote_dir = tracers_make_url(remote_source, source, probe, level, instrument, datatype, daily_name)
+                                if ~isa(file_remote_dir,/string) then return,1
+                                append_array,file_remote_dirs,file_remote_dir
+                                
+                                undefine, file_name_pattern, file_local_dir, file_remote_dir, logical_source
+                            endif
+                        endforeach ; datatype loop
+                    endforeach ; instrument loop
+                endforeach ; level loop
+            endif ; ancillary_only check
+        endforeach ; probes loop
+        
+        ; load_sw uses daily_names, but not probes
+        if keyword_set(load_sw) then begin
+            ; create sw file logical source, name pattern, local dir:
+            logical_source = (['swpc','sw']).join('_')
+            file_name_pattern = ([logical_source,daily_name,'v'+cdf_version]).join('_') + '.cdf'
+            file_local_dir = spd_addslash(filepath('', ROOT_DIR=source.local_data_dir, $
+                SUBDIRECTORY=['ancillary','solarwind', $
+                strmid(daily_name,0,4), $
+                strmid(daily_name,4,2), $
+                strmid(daily_name,6,2)]))
+            append_array,logical_sources,logical_source
+            append_array,file_name_patterns,file_name_pattern
+            append_array,file_local_dirs,file_local_dir
+            ; create sw remote dir:
+            file_remote_dir = spd_addslash(source.remote_data_dir + (['SOC', 'ancillary','solarwind']).join('/'))
+            append_array,file_remote_dirs,file_remote_dir
+            
+            undefine, file_name_pattern, file_local_dir, file_remote_dir, logical_source
+        endif
+        
+    endforeach ; daily_names loop
+
+    ; retrieve roi data
+    if keyword_set(load_roi) then begin
+        foreach probe, probes do begin
+            ; probe roi:
+            ; create file logical source, name pattern, and local dir:
+            logical_source = ([probe,'roi-list']).join('_')
+            file_name_pattern = ([logical_source]).join('_') + '.csv'
+            file_local_dir = spd_addslash(filepath('', $
+                ROOT_DIR=source.local_data_dir, $
+                SUBDIRECTORY=[probe,'events','roi_intervals']))
+            append_array,logical_sources,logical_source
+            append_array,file_name_patterns,file_name_pattern
+            append_array,file_local_dirs,file_local_dir
+            
+            if remote_source eq 'public' then begin
+                ; set remote directory for probe roi (public):
+                file_remote_dir = spd_addslash(source.remote_data_dir + (['ancillary',STRUPCASE(probe),'events','roi_intervals']).join('/'))
+                append_array,file_remote_dirs,file_remote_dir
+                
+                ; if public, also set tandem logical source, name pattern, local directory:
+                logical_source = (['tandem','rois']).join('_')
+                file_name_pattern = (['tandem','rois']).join('_') + '.csv'
+                file_local_dir = spd_addslash(filepath('', ROOT_DIR=source.local_data_dir, SUBDIRECTORY=['ancillary','events']))
+                append_array,logical_sources,logical_source
+                append_array,file_name_patterns,file_name_pattern
+                append_array,file_local_dirs,file_local_dir
+                
+                ; set remote directory for tandem roi:
+                file_remote_dir = spd_addslash(source.remote_data_dir + (['ancillary','events']).join('/'))
+                append_array,file_remote_dirs,file_remote_dir
+            endif else begin
+                ; set remote directory for probe roi (teams):
+                file_remote_dir = spd_addslash(source.remote_data_dir + (['SOC',STRUPCASE(probe),'events','roi_intervals']).join('/'))
+                append_array,file_remote_dirs,file_remote_dir
+            endelse ; remote_source check
+            undefine, file_name_pattern, file_local_dir, file_remote_dir, logical_source
+        endforeach ; probe loop
+    endif ; load_roi check
+    return, 0
+end
+
+;+
+; NAME:
+;       tracers_retrieve_and_load
+;
+; DESCRIPTION:
+;       Retrieve TRACERS data using lists containing remote directories and file name
+;       search patterns and load the files into tplot variables. 
+;
+; PARAMETERS:
+;       source: required, struct
+;               System variable containing local and remote source paths.
+;       file_name_patterns: bidirectional, array(string)
+;               File name patterns used for retrieval.
+;       file_remote_dirs: bidirectional, array(string)
+;               Remote directory paths used for retrieval.
+;       file_local_dirs: bidirectional, array(string)
+;               Local directory paths used for loading.
+;       logical_sources: bidirectional, array(string)
+;               Unique data identifiers (usually in form of 'probe_level_instrument')
+;       login_info: optional, array(string)
+;               Login credentials, if l1a, l1b data will be retrieved from the
+;               'teams' remote_source. Array contains two elements: username and password
+;       varformat: optional, string
+;               String pattern (wildcards accepted) which specifies which CDF variables
+;               to load into tplot variables. If undefined, loads all non-support CDF
+;               data variables into tplot variables.
+;       suffix: optional, string
+;               Appends string to end of tplot variable name.
+;       cdf_filenames: bidirectional, array(string)
+;               Array containing retrieved/loaded CDF file paths.
+;       data_filenames: bidirectional, array(string)
+;               Array containing retrieved/loaded CDF and CSV file paths.
+;       versions: bidirectional, array
+;               Array containing retrieved and loaded versions of the CDF data.
+;       tplotnames: bidirectional, array
+;               Array containing loaded tplot variable names.
+; KEYWORDS:
+;       download_only:
+;               Specifies that the data should be downloaded, but not loaded into tplot variables.
+;       get_support_data:
+;               Loads CDF support data in addition to data variables.
+;       number_records:
+;               Record if only one record and not full cdf-file is requested
+;       center_measurement:
+;               If set, timestamps will be shifted so that each measurement time is in the middle
+;               of the data interval, for consistency with other instruments
+;       unique_tvarnames:
+;               Renames tplot variables to ensure uniqueness. If not set,
+;               some tplot variable names loaded from data CDFs (especially support data)
+;               might contain duplicates.
+;       tt2000:
+;               Keep TT200 time in unsigned long format
+;
+; RETURNS:
+;       retrieval_status: int
+;           A number indicating if the retrieval was successful.
+;           Should just return 0.
+;-
+function tracers_retrieve_and_load, source, file_name_patterns, file_remote_dirs, file_local_dirs, logical_sources, login_info, $
+    download_only=download_only, unique_tvarnames=unique_tvarnames, $
+    varformat=varformat, suffix=suffix, tt2000=tt2000, $
+    get_support_data=get_support_data, $
+    number_records=number_records, $
+    center_measurement=center_measurement, $
+    tplotnames=tplotnames, cdf_filenames=cdf_filenames, data_filenames=data_filenames
+    
+    ; assumes a single file type per logical source, where logical source has the 
+    ; form [probe]_[level]_[instrument/product], where applicable
+    
+    ; each file pattern, download the file if allowed, and search for the pattern locally
+    foreach logical_source, spd_uniq(logical_sources) do begin
+        files_to_load = []
+        ; download files individually, appending to load queue:
+        foreach file_idx, where(logical_sources eq logical_source) do begin
+            undefine,file_local_name
+            file_name_pattern = file_name_patterns[file_idx]
+            file_local_dir = file_local_dirs[file_idx]
+            ; download files, if file_remote_dirs has been populated:
+            if ~source.no_download then begin
+                if file_test(file_local_dir,/dir) eq 0 then file_mkdir2, file_local_dir
+                dprint, dlevel=1, 'Downloading ' + file_name_pattern + ' to ' + file_local_dir
+
+                ; set credentials:
+                undefine, url_username
+                undefine, url_password
+                if isa(login_info,/array) then begin
+                    if n_elements(login_info) eq 2 then begin
+                        url_username = login_info[0]
+                        url_password = login_info[1]
+                    endif else begin
+                        dprint, dlevel=2, "ERROR: login_info must have 2 elements!"
+                        return,1
+                    endelse
+                endif
+                ; download file:
+                paths = spd_download(remote_file=file_name_pattern, remote_path=file_remote_dirs[file_idx], $
+                    local_file=file_local_name, local_path=file_local_dir, $
+                    last_version=1, url_username=url_username, url_password=url_password)
+                ; Extract Version:
+                if undefined(paths) or paths eq '' then begin
+                    dprint, dlevel=2, 'Unable to download ' + file_name_pattern
+                endif
+            endif ; no_download check
+            file_to_load_results = file_search(file_local_dir, file_name_pattern)
+            if n_elements(file_to_load_results) gt 0 and ~(file_to_load_results eq ['']) then begin
+                file_to_load_name = file_to_load_results[-1]
+                if n_elements(file_to_load_results) gt 1 then dprint, dlevel=2, "WARNING: Multiple local files match: " + file_name_pattern + "; selecting: " + file_to_load_name
+                file_to_load_extension = (strsplit(FILE_BASENAME(file_to_load_name),'.',/extract))[-1]
+                if file_to_load_extension eq 'cdf' then append_array, cdf_filenames, file_to_load_name
+                append_array, data_filenames, file_to_load_name
+                append_array, files_to_load, file_to_load_name
+                append_array, versions, STRJOIN(STRSPLIT((STRSPLIT(file_to_load_name,'_v',/EXTRACT))[-1],'.'+file_to_load_extension,/EXTRACT),'.')
+            endif else begin
+                dprint, dlevel=2,"ERROR: No local file matching received pattern: " + file_local_dir + file_name_pattern
+            endelse ; results length check
+        endforeach
+        ; load all of the files from the queue:
+        if ~keyword_set(download_only) then begin
+            if n_elements(files_to_load) eq 0 then begin
+                dprint, dlevel=2, "ERROR: No files were queued to load!"
+                return,1
+            endif
+            
+            if ~in_set(file_to_load_extension,['cdf','csv']) then begin
+                ; should not be reached
+                dprint, dlevel=2, "ERROR: Cannot load file extension: " + file_to_load_extension + "; skipping..."
+            endif else begin
+                if file_to_load_extension eq 'cdf' then begin
+                    ; want to avoid multiple data types/products in the 
+                    ; same loading batch. Need to split files_to_load
+                    ; into groups by datatype.
+                    
+                    ; first determine if the names each have a 
+                    ; datatype parameter (i.e. check if solar wind CDFs).
+                    if logical_source ne 'swpc_sw' then begin
+                        fn_elements = strsplit(files_to_load,logical_source + '_',/extract,/regex)
+                        if isa(fn_elements,'list') then fn_elements = fn_elements.ToArray()
+                        ; files_to_load arrays with a single element need second dimension for slicing:
+                        if (size(fn_elements))[0] eq 1 then fn_elements = REFORM(fn_elements,[1,2])
+                        file_ends = fn_elements[*,1]
+                        file_ends_parts = strsplit(file_ends,'_',/extract)
+                        if isa(file_ends_parts,'list') then file_ends_parts = file_ends_parts.ToArray()
+                        if (size(file_ends_parts))[0] eq 1 then file_ends_parts = REFORM(file_ends_parts,[1,n_elements(file_ends_parts)])
+                        dtypes = file_ends_parts[*,0]
+                        dtypes = spd_uniq(dtypes)
+                        foreach dtype,dtypes do begin
+                            undefine, loaded_tnames
+                            dtypematch = WHERE(STRMATCH(files_to_load, '*_'+dtype+'_*', /FOLD_CASE) EQ 1,/null)
+                            if ~undefined(dtypematch) then begin
+                                spd_cdf2tplot, files_to_load[dtypematch], $
+                                    tplotnames=loaded_tnames, $
+                                    loaded_versions=files_to_load_versions, $
+                                    varformat=varformat, suffix=suffix, tt2000=tt2000, $
+                                    get_support_data=get_support_data, /load_labels, $
+                                    number_records=number_records, $
+                                    center_measurement=center_measurement
+                                append_array, files_to_load_tnames,loaded_tnames
+                            endif else begin
+                                ; should not be reached
+                                dprint, dlevel=2, "ERROR: Cannot find datatype: " + dtype + " in list of files to load; exiting..."
+                                return,1
+                            endelse
+                        endforeach
+                        
+                    endif else begin
+                        spd_cdf2tplot, files_to_load, $
+                            tplotnames=files_to_load_tnames, $
+                            loaded_versions=files_to_load_versions, $
+                            varformat=varformat, suffix=suffix, tt2000=tt2000, $
+                            get_support_data=get_support_data, /load_labels, $
+                            number_records=number_records, $
+                            center_measurement=center_measurement
+                    endelse
+                endif else begin
+                    ; load csv (assumes ROI data):
+                    ; warning: does not handle appending time series--assumes single file for each type
+                    foreach file_to_load_name, files_to_load do begin
+                        ; need to get number of lines before column header
+                        ; read file lines until line starts with character other than '#'
+                        n_table_header = 0
+                        openr, lun, file_to_load_name, /get_lun
+                        stillhasheaderlines = 1
+                        while stillhasheaderlines do begin
+                            line = ''
+                            readf, lun, line
+                            if STRMID(line, 0, 1) ne '#' then begin
+                                stillhasheaderlines = 0
+                            endif else n_table_header += 1
+                        endwhile
+                        free_lun, lun
+                        csvstruct = READ_CSV(file_to_load_name,n_table_header=n_table_header,header=header)
+                        ; create struct where the field names are equal to the header names:
+                        ; get list of field datatypes
+                        
+                        undefine, data
+                        data = {}
+                        ;num_records = 0 
+                        for i=0,n_elements(header)-1 do begin
+                            data = CREATE_STRUCT(data,header[i],csvstruct.(i))
+                            ;if n_elements(csvstruct.(i)) gt num_records then num_records = n_elements(csvstruct.(i))
+                        endfor
+                        ;data = CREATE_STRUCT(data,'record_number',csvstruct.(i))
+                        files_to_load_tnames = []
+                        ; for ROI data, use epoch start as time variable:
+                        undefine,tarr
+                        for i=0,n_elements(header)-1 do begin
+                            tname = STRJOIN([logical_source,strlowcase(header[i])],'_')
+                            if ~undefined(WHERE(STRMATCH(logical_source, '*roi*', /FOLD_CASE) EQ 1,/null)) then begin
+                                ; need to convert time from 'yyyy-mm-ddThh:mm:ss' to unix time
+                                ydata = data.(i)
+                                if undefined(tarr) then begin
+                                    tarr = strarr(n_elements(data.START_EPOCH))
+                                    for j=0,n_elements(data.START_EPOCH)-1 do begin
+                                        tarr[j] = strjoin((strsplit(data.START_EPOCH[j],'T',/extract)),'/')
+                                    endfor
+                                endif
+                                if in_set(strlowcase(header[i]),['start_epoch','end_epoch']) then begin
+                                    tarry = strarr(n_elements(ydata))
+                                    for j=0,n_elements(ydata)-1 do begin
+                                        tarry[j] = strjoin((strsplit(ydata[j],'T',/extract)),'/')
+                                    endfor
+                                    ydata = time_double(tarry)
+                                endif
+                                store_data,tname,data={x:time_double(tarr),y:ydata}
+                            endif else store_data,tname,data={y:data.(i)}
+                            append_array, files_to_load_tnames, tname
+                        endfor
+                    endforeach
+                endelse ; is CDF check
+                ; check if tplot variables were successfully loaded:
+                if (n_elements(files_to_load_tnames) gt 0) and (files_to_load_tnames ne '') and (files_to_load_tnames ne ['']) then begin
+                    if undefined(where(files_to_load_tnames eq '', /null)) then begin
+                        ; all of the tplot variable names should have valid values
+                        if keyword_set(unique_tvarnames) then begin
+                            ; make sure the tplot variable names are unique:
+                            files_to_load_tnames = correct_tracers_tplot_vname(files_to_load_tnames, logical_source)
+                        endif
+                    endif else begin
+                        ; tplot names contain ''
+                        dprint, dlevel=2,"ERROR: At least one of the tplot variables were assigned an empty name!"
+                        return,1
+                    endelse
+                endif else begin
+                    dprint, dlevel=2,"ERROR: No tplot variables were loaded!"
+                    return,1
+                endelse ; existing tplot names check
+                ; append loaded tnames to array:
+                append_array, tplotnames, spd_uniq(files_to_load_tnames)
+            endelse ; extension type check
+        endif ; download only check
+    endforeach
+    
+    return, 0
 end
 
 ;+
@@ -1078,7 +1460,7 @@ end
 ;               Data instruments. Values of 'all' and '*' uses all instruments. If undefined, defaults to 'all'.
 ;               Options are: 'ace','aci','efi','mag','magic', and 'msc'
 ;       datatypes: bidirectional, string or array(string)
-;               Instrument datatypes. Values of 'all' and '*' uses all datatypes for each instrument in instruments.
+;               Instrument data product types. Values of 'all' and '*' uses all datatypes for each instrument in instruments.
 ;               If undefined, defaults to 'all'.
 ;       data_rates: bidirectional, string
 ;               Time resolution. If undefined, defaults to ''. More support for data_rate option will be added in
@@ -1113,11 +1495,13 @@ end
 ;               Array containing loaded tplot variable names.
 ;       cdf_filenames: bidirectional, array(string)
 ;               Array containing retrieved/loaded CDF file paths.
+;       data_filenames: bidirectional, array(string)
+;               Array containing retrieved/loaded CDF and CSV file paths.
 ;
 ; KEYWORDS: 
 ;       pred:
 ;               Retrieves predicted state data. If undefined, uses definitive
-;               state data. This keyword is potentially unused.
+;               state data.
 ;       no_download:
 ;               Specifies that the data should be retrieved from local system, instead of from
 ;               a remote server. If undefined, retrieves from remote server.
@@ -1125,6 +1509,12 @@ end
 ;               Specifies that the data should be downloaded, but not loaded into tplot variables.
 ;       get_support_data:
 ;               Loads CDF support data in addition to data variables.
+;       load_eph:
+;               Loads ephemeris data
+;       load_roi:
+;               Loads Region of Interest (ROI) data
+;       load_sw:
+;               Loads solar wind (SW) data
 ;       number_records:
 ;               Specify the number of records that you want to read. By default, this option will begin at record zero.
 ;       tt2000:
@@ -1144,6 +1534,8 @@ end
 ;       no_time_clip: 
 ;               Don't clip the data to the requested time range; note that if you do use this keyword you may load a 
 ;               longer time range than requested.
+;       ancillary_only:
+;               If set, ignores instrument data and only retrieves and loads eph, roi, or sw data.               
 ;       no_update: (NOT YET IMPLEMENTED) 
 ;               Set this flag to preserve the original data. if not set and newer data is found the existing data will 
 ;               be overwritten
@@ -1158,48 +1550,53 @@ end
 pro tracers_load_data, trange=trange, probes=probes, levels=levels, instruments=instruments, datatypes = datatypes, $
     data_rates=data_dates, cdf_version=cdf_version, remote_source=remote_source, login_info=login_info, $
     source=source, local_data_dir=local_data_dir, remote_data_dir=remote_data_dir, varformat=varformat, suffix=suffix, $
-    versions=versions, tplotnames=tplotnames, cdf_filenames=cdf_filenames, $
-    pred=pred, no_download=no_download, download_only=download_only, get_support_data=get_support_data, $
+    versions=versions, tplotnames=tplotnames, cdf_filenames=cdf_filenames, data_filenames=data_filenames, $
+    load_eph=load_eph, load_sw=load_sw, load_roi=load_roi, pred=pred, $
+    no_download=no_download, download_only=download_only, get_support_data=get_support_data, ancillary_only=ancillary_only, $
     number_records=number_records, tt2000=tt2000, center_measurement=center_measurement, unique_tvarnames=unique_tvarnames, $
     no_time_sort=no_time_sort, no_color_setup=no_color_setup, no_time_clip=no_time_clip, no_update=no_update
     
-    ; TODO: add 'load_eph','load_sw', 'load_roi', and 'ancillary_only'
-    
-    ; eph and sw are only found on internal site
-;    if (keyword_set(load_eph) or keyword_set(load_sw)) and remote_source ne 'teams' then begin
-;        dprint, dlevel=1, "WARNING: ephemeris and solar wind data are only available on teams data portal. Changing remote_source to 'teams'."
-;        remote_source = 'teams'
-;    endif
+    if keyword_set(ancillary_only) and (~keyword_set(load_eph) and ~keyword_set(load_sw) and ~keyword_set(load_roi)) then begin
+        dprint, dlevel=1, "ERROR: if setting ancillary_only keyword, one of the following keywords must also be set: load_eph, load_sw, load_roi"
+        return
+    endif
     
     ; load mission options for level, instrument, and datatype
     mission_opts = tracers_construct_mission_opts()
     
     ; Parse input arguments:
-    ; TODO: add remote_data_dir as bidirectional input argument for tracers_parse_inputs
     parse_status = tracers_parse_inputs($
-        mission_opts, probes, levels, instruments, datatypes, cdf_version, data_rates, remote_source, login_info)
+        mission_opts, probes, levels, instruments, datatypes, cdf_version, data_rates, $
+        remote_source, login_info, remote_data_dir, no_download=no_download, load_roi=load_roi, load_eph=load_eph, load_sw=load_sw)
     if parse_status eq 1 then return
     
     ; initializes remote data directory, local directory, and no color setup
-    if undefined(source) then begin
-        DEFSYSV, '!tracers', EXISTS = tracers_exists
-        if ~tracers_exists then begin
-            tracers_init, remote_data_dir = remote_data_dir, local_data_dir = local_data_dir, no_color_setup = no_color_setup
+    init_tracers = 0
+    if isa(source,'STRUCT') then begin
+        necc_tags = ['remote_data_dir','local_data_dir','no_download']
+        res = [0,0,0]
+        for i=0,n_elements(necc_tags)-1 do begin
+            res[i] = ~in_set(strupcase(necc_tags[i]),tag_names(source))
+        endfor
+        if total(res) gt 0 then begin
+            dprint, dlevel = 1, 'source is missing essential tag; re-initializing using tracers_init...'
+            init_tracers = 1
         endif
+    endif else init_tracers = 1
+    
+    if init_tracers then begin
+        ; source is undefined or is not a struct
+        if ~undefined(remote_data_dir) or ~undefined(local_data_dir) or ~undefined(no_color_setup) or ~undefined(no_download) then begin
+            tracers_init, remote_data_dir = remote_data_dir, local_data_dir = local_data_dir, no_color_setup = no_color_setup, no_download = no_download, /reset
+        endif else tracers_init, remote_data_dir = remote_data_dir, local_data_dir = local_data_dir, no_color_setup = no_color_setup, no_download = no_download
         source = !tracers
     endif
-    ; TODO: Move check for remote source into tracers_parse_inputs. Have it affect tracers_parse_inputs input variable remote_data_dir
-    if undefined(remote_data_dir) then begin
-        if remote_source eq 'teams' then source.remote_data_dir = 'https://tracers-portal.physics.uiowa.edu/teams/flight/'
-        if remote_source eq 'spdf' then source.remote_data_dir = 'https://spdf.gsfc.nasa.gov/pub/data/tracers/'
-    endif
-    if undefined(local_data_dir) then local_data_dir = source.local_data_dir
         
     ; handle shortcut characters in the user's local data directory
     spawn, 'echo ' + local_data_dir, local_data_dir
     if is_array(local_data_dir) then local_data_dir = local_data_dir[0]
     
-    if undefined(pred) then pred = 0 else pred = 1
+;    if undefined(pred) then pred = 0 else pred = 1
     ; varformat and get_support_data are conflicting; warn the user
     ; if they're both set, and default to varformat
     if ~undefined(varformat) && ~undefined(get_support_data) then begin
@@ -1227,38 +1624,36 @@ pro tracers_load_data, trange=trange, probes=probes, levels=levels, instruments=
     response_code = 200
     ;combine these flags for now, if we're not downloading files then there is
     ;no reason to contact the server unless mms_get_local_files is unreliable
-    if ~undefined(no_download) then no_download=1 else $
-        no_download = source.no_download or source.no_server or (response_code ne 200) or ~undefined(no_update); or keyword_set(spdf)
+    if ~source.no_download then source.no_download = source.no_server or (response_code ne 200) or ~undefined(no_update)
+    
     ;clear so new names are not appended to existing array
     undefine, tplotnames
+    tplotnames = []
     ; clear CDF filenames, so we're not appending to an existing array
     undefine, cdf_filenames
+    undefine, data_filenames
     cdf_filenames=[]
+    data_filenames=[]
     
-    if ~keyword_set(ancillary_only) then begin
-        ; Retrieve data:
-        foreach probe, probes do begin
-            foreach level, levels do begin
-                foreach instrument, instruments do begin
-                    foreach datatype, datatypes do begin
-                        if in_set(datatype, mission_opts[level,instrument]) then begin
-                            ; download file
-                            undefine,get_support_data_arg
-                            if keyword_set(get_support_data) or (instrument eq 'ace') then begin
-                                get_support_data_arg = 1
-                            endif
-                            retrieval_status = tracers_retrieve_and_tplot_load($
-                                source, tr, probe, level, instrument, datatype, cdf_version, data_rate, $
-                                remote_source, login_info, varformat, suffix, cdf_filenames, versions, tplotnames, $
-                                pred=pred, no_download=no_download, download_only=download_only, get_support_data=get_support_data_arg, $
-                                number_records=number_records, center_measurement=center_measurement, $
-                                unique_tvarnames=unique_tvarnames, tt2000=tt2000)
-                        endif
-                    endforeach ; datatype loop
-                endforeach ; instrument loop
-            endforeach ; level loop
-        endforeach ; probe loop
-    endif
+    ; create patterns for files to download:
+    pattern_status = tracers_make_filepatterns(source, mission_opts, remote_source, tr, $
+        probes, levels, instruments, datatypes, cdf_version, $
+        file_name_patterns=file_name_patterns, file_remote_dirs=file_remote_dirs, $
+        file_local_dirs=file_local_dirs, logical_sources=logical_sources, $
+        load_eph=load_eph, load_sw=load_sw, load_roi=load_roi, ancillary_only=ancillary_only, pred=pred)
+    if pattern_status then return
+        
+    ; download/load files using the patterns:
+    load_status = tracers_retrieve_and_load($
+        source, file_name_patterns, file_remote_dirs, $
+        file_local_dirs, logical_sources, $
+        login_info, download_only=download_only, unique_tvarnames=unique_tvarnames,$
+        varformat=varformat, suffix=suffix, tt2000=tt2000, $
+        get_support_data=get_support_data, $
+        number_records=number_records, $
+        center_measurement=center_measurement, $
+        tplotnames=tplotnames, no_time_clip=no_time_clip, cdf_filenames=cdf_filenames,data_filenames=data_filenames)
+    if pattern_status then return
     
     ; Collect tplot variable names.
     ; just in case multiple datatypes loaded identical variables
@@ -1277,7 +1672,7 @@ pro tracers_load_data, trange=trange, probes=probes, levels=levels, instruments=
                     dprint, dlevel=1, 'No data was loaded for '+tplotnames[tc]
                     del_data, tplotnames[tc]
                     ;tplotnames=''
-                    ;return 
+                    ;return
                 endif else begin
                     append_array, tclip_tplotnames, tplotnames[tc]
                 endelse
@@ -1286,6 +1681,7 @@ pro tracers_load_data, trange=trange, probes=probes, levels=levels, instruments=
         endif
         if ~undefined(tclip_tplotnames) then tplotnames=tclip_tplotnames
     endif
+    
     
     ; Additional loading steps beyond standard procedures:
     ; Additional loading steps for ACE:

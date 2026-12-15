@@ -50,9 +50,9 @@
 ;
 ;See Also:  "XLIM", "YLIM", "ZLIM",  "OPTIONS",  "TPLOT", "DRAW_COLOR_SCALE"
 ;Author:  Davin Larson,  Space Sciences Lab
-; $LastChangedBy: jwl $
-; $LastChangedDate: 2026-09-12 12:36:17 -0700 (Sat, 12 Sep 2026) $
-; $LastChangedRevision: 34889 $
+; $LastChangedBy: nikos $
+; $LastChangedDate: 2026-12-11 13:55:46 -0800 (Fri, 11 Dec 2026) $
+; $LastChangedRevision: 35084 $
 ; $URL: svn+ssh://thmsvn@ambrosia.ssl.berkeley.edu/repos/spdsoft/trunk/general/tplot/specplot.pro $
 ;-
 pro specplot,x,y,z,limits=lim,data=data,overplot=overplot,overlay=overlay,$
@@ -132,7 +132,7 @@ if sort_spec_bins_opt then begin
         ELSE: dpring, dlevel=2, 'Unexpected spectrogram bin array shape, skipping spectrogram bin sorting. y_ndims = '+str(y_ndim) ; Unsupported y rank: retain the original arrays.
       ENDCASE
     ENDIF ELSE BEGIN
-      dprint,dlevel=2,"Mismatched time and z data array shapes, skipping spectrogram bin sorting. ntimes, z_dims[0] = "+str(n_elememts(x))+' , '+str(z_dims[0])     
+      dprint,dlevel=2,"Mismatched time and z data array shapes, skipping spectrogram bin sorting. ntimes, z_dims[0] = "+str(n_elements(x))+' , '+str(z_dims[0])     
     ENDELSE
   ENDIF ELSE BEGIN
     dprint,dlevel=2,"Unexpected input array dimensions, skipping spectrogram bin sorting. x_ndim, z_ndim = "+str(x_ndim)+' , '+str(z_ndim)
